@@ -38,6 +38,7 @@
         import { VRButton } from 'three/addons/webxr/VRButton.js';
         import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
         import { createLandscape, WALK_RADIUS } from './landscape.js';
+        import { loadLocalModels } from './local-models.js';
 
         const debugEl = document.getElementById('debug');
         const log = (msg) => {
@@ -122,6 +123,11 @@ function init() {
         console.error('Erreur chargement modèle GLTF:', error);
       }
     );
+
+    loadLocalModels((model) => {
+        enableShadows(model);
+        scene.add(model);
+    }).catch((error) => console.error('Erreur modèles locaux:', error));
 
     window.addEventListener('resize', onWindowResize);
     setupDesktopControls();
