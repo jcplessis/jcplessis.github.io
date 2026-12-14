@@ -3,9 +3,11 @@
 // géométrie (gratuit à l'affichage). Son squelette ne sert que pendant une animation.
 import * as THREE from 'three';
 import { ANIMATIONS } from './character-animations.js';
+import { createCloth } from './cloth-physics.js';
 
 const { degToRad, smoothstep } = THREE.MathUtils;
 const BLEND_TIME = 0.4;                  // s, entrée et sortie d'une animation
+const CLOTH_BLEND = 0.6;                 // s, entrée et sortie de la physique des tissus
 const DOWN = new THREE.Vector3(0, -1, 0);
 const SLEEVE_DROP = 0.85;                // 0 : manches raides, 1 : tombent à la verticale
 const FINGERS = ['人指', '中指', '薬指', '小指'];
@@ -125,7 +127,14 @@ class Rig {
         }
     }
 
-    apply(pose) {
+    /** Position d'origine du modèle, bras écartés. */
+    bindPose() {
+        for (const bone of this.bones.values()) bone.quaternion.identity();
+        this.skinned.position.y = 0;
+        this.skinned.rotation.y = 0;
+    }
+
+    apply(pose, { cloth = false } = {}) {
         for (const [key, data] of Object.entries(this.arms)) {
             this.poseArm(data, pose[key]);
             for (const finger of FINGERS) {
@@ -145,7 +154,7 @@ class Rig {
                 this.turn(side + '足首' + suffix, -pose.crouch, 0, 0);
             }
         }
-        this.hangSleeves();
+        if (!cloth) this.hangSleeves();      // sinon la physique s'en charge
 
         const { skinned } = this;
         const drop = this.legLength * (1 - Math.cos(pose.crouch));
@@ -225,17 +234,40 @@ export function createRestingMesh(skinned) {
     skinned.frustumCulled = false;
     skinned.castShadow = true;
 
-    let current = null, last = null, time = 0;
+    let current = null, last = null, time = 0, cloth = null;
+
+    const stopCloth = () => {
+        cloth?.dispose();
+        cloth = null;
+    };
+    // La physique est un plus : en cas de problème, l'animation continue sans elle
+    const withCloth = (action) => {
+        try {
+            action();
+        } catch (error) {
+            console.warn('Physique des tissus coupée :', error);
+            stopCloth();
+        }
+    };
+
     mesh.userData.animator = {
         /** Lance une animation (au hasard par défaut), sauf s'il y en a déjà une. */
-        play(name) {
+        play({ name, physics = true } = {}) {
             if (current) return false;
             const choices = Object.keys(ANIMATIONS).filter((key) => key !== last);
             last = name ?? choices[Math.floor(Math.random() * choices.length)];
             current = ANIMATIONS[last];
             time = 0;
             skinned.scale.copy(mesh.scale);
-            rig.apply(restPose());
+            if (physics) {
+                withCloth(() => {
+                    rig.bindPose();
+                    cloth = createCloth(skinned);
+                    rig.apply(restPose(), { cloth: !!cloth });
+                    cloth?.reset();
+                });
+            }
+            if (!cloth) rig.apply(restPose());
             mesh.parent.add(skinned);
             mesh.visible = false;
             return true;
@@ -244,20 +276,25 @@ export function createRestingMesh(skinned) {
         update(delta) {
             if (!current) return false;
             time += delta;
-            if (time >= current.duration) {
+            // Avec la physique, le tissu a un instant de plus pour se poser
+            const end = current.duration + (cloth ? CLOTH_BLEND : 0);
+            if (time >= end) {
                 this.stop();
                 return false;
             }
             const target = restPose();
-            current.pose(time, target);
-            const weight = smoothstep(Math.min(time, current.duration - time), 0, BLEND_TIME);
+            const poseTime = Math.min(time, current.duration);
+            current.pose(poseTime, target);
+            const weight = smoothstep(Math.min(poseTime, current.duration - poseTime), 0, BLEND_TIME);
             const pose = blend(restPose(), target, weight);
             pose.spin = target.spin;     // un tour complet ne doit pas se défaire
-            rig.apply(pose);
+            rig.apply(pose, { cloth: !!cloth });
+            if (cloth) withCloth(() => cloth.update(delta, smoothstep(Math.min(time, end - time), 0, CLOTH_BLEND)));
             return true;
         },
         stop() {
             current = null;
+            stopCloth();
             skinned.removeFromParent();
             mesh.visible = true;
         }

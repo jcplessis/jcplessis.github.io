@@ -10,6 +10,7 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { createRestingMesh } from './character-rig.js';
+import { loadClothPhysics } from './cloth-physics.js';
 
 const FOLDER = 'local/';
 const MMD_SCALE = 0.08;      // 1 unité MMD ≈ 8 cm
@@ -108,6 +109,7 @@ export async function loadLocalModels({ prepare, onCharacter }) {
     if (!response.ok) return;
 
     const entries = await response.json();
+    loadClothPhysics();      // en arrière-plan, prêt pour les premières animations
     const places = circlePlaces(entries.filter((entry) => !entry.position).length);
     const queue = entries.map((entry) => ({
         rotation: 0,

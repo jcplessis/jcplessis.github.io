@@ -277,9 +277,10 @@ function mouseRay() {
     return pointer.ray.clone();
 }
 
+// La physique des tissus est trop lourde pour le casque tant qu'elle n'y est pas mesurée
 function animateCharacter(character) {
     const animator = character.mesh.userData.animator;
-    if (animator?.play()) activeAnimators.add(animator);
+    if (animator?.play({ physics: !renderer.xr.isPresenting })) activeAnimators.add(animator);
 }
 
 function updateAnimations(delta) {
