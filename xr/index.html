@@ -134,42 +134,59 @@ function enableShadows(object) {
     });
 }
 
+const MOVE_SPEED = 4;                       // m/s
+const TURN_ANGLE = THREE.MathUtils.degToRad(30);
+const UP = new THREE.Vector3(0, 1, 0);
+let turnReady = true;
+
+// Joystick gauche : avancer / reculer / pas de côté. Joystick droit : rotation.
 function handleControllers(delta) {
     const session = renderer.xr.getSession();
     if (!session) return;
 
-    const inputSources = session.inputSources;
-    const speed = 4 * Math.min(delta, 0.1); // 4 m/s
-    
-    inputSources.forEach((input) => {
-        if (input.gamepad && input.handedness) {
-            const gp = input.gamepad;
-            let x = -1*gp.axes[2] || 0;
-            let y = gp.axes[3] || 0;
-
-            // Inverser y pour avancer si besoin
-            // Déplacer dans le plan XZ selon la direction où regarde la caméra
-            if (Math.abs(x) > 0.1 || Math.abs(y) > 0.1) {
-                const direction = new THREE.Vector3();
-
-                // Déplacement latéral (x) = droite / gauche de la caméra
-                camera.getWorldDirection(direction);
-                direction.y = 0;
-                direction.normalize();
-
-                const right = new THREE.Vector3();
-                right.crossVectors(new THREE.Vector3(0, 1, 0), direction).normalize();
-
-                // Appliquer déplacement au groupe contenant la caméra (cameraRig)
-                cameraRig.position.addScaledVector(direction, -y * speed);
-                cameraRig.position.addScaledVector(right, x * speed);
-                cameraRig.position.clampLength(0, WALK_RADIUS);
-            }
-        }
-    });
+    for (const input of session.inputSources) {
+        if (!input.gamepad) continue;
+        // Les axes 2 et 3 sont ceux du joystick (0 et 1 : pavé tactile)
+        const x = input.gamepad.axes[2] || 0;
+        const y = input.gamepad.axes[3] || 0;
+        if (input.handedness === 'left') move(x, y, delta);
+        if (input.handedness === 'right') turn(x);
+    }
 }
-        
-      
+
+function move(x, y, delta) {
+    if (Math.hypot(x, y) < 0.15) return;
+
+    // Déplacement dans le plan XZ, selon la direction du regard
+    const forward = camera.getWorldDirection(new THREE.Vector3());
+    forward.y = 0;
+    forward.normalize();
+    const right = new THREE.Vector3().crossVectors(forward, UP);
+
+    const step = MOVE_SPEED * Math.min(delta, 0.1);
+    cameraRig.position.addScaledVector(forward, -y * step);
+    cameraRig.position.addScaledVector(right, x * step);
+
+    // Garde le joueur (et pas seulement le rig) dans la vallée
+    const head = camera.getWorldPosition(new THREE.Vector3()).setY(0);
+    const inside = head.clone().clampLength(0, WALK_RADIUS);
+    cameraRig.position.add(inside.sub(head));
+}
+
+// Rotation par crans (évite le mal des transports) : un cran par poussée,
+// le joystick doit revenir vers le centre avant le suivant.
+function turn(x) {
+    if (Math.abs(x) < 0.3) turnReady = true;
+    if (!turnReady || Math.abs(x) < 0.7) return;
+    turnReady = false;
+
+    // Pivote autour de la tête du joueur, pas de l'origine du rig
+    const angle = -Math.sign(x) * TURN_ANGLE;
+    const head = camera.getWorldPosition(new THREE.Vector3()).setY(0);
+    cameraRig.position.sub(head).applyAxisAngle(UP, angle).add(head);
+    cameraRig.rotation.y += angle;
+}
+
         function onWindowResize() {
             camera.aspect = window.innerWidth / window.innerHeight;
             camera.updateProjectionMatrix();
