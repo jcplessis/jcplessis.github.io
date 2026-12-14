@@ -1,10 +1,15 @@
 // Menus des personnages, dans un panneau 3D commun au PC et à la VR : costumes
 // (un repère flotte au-dessus des personnages qui en ont plusieurs) et animations.
+// En VR, il sert aussi à choisir les personnages présents (sur PC : character-picker.js).
 import * as THREE from 'three';
 import { ANIMATIONS } from './character-animations.js';
 
 const GOLD = '#ffd166';
-const PANEL_WIDTH = 512;                 // pixels du canvas
+const PANEL_WIDTH = 512;                 // pixels du canvas, avec une colonne
+const COLUMN_WIDTH = 300;                // avec plusieurs
+const ROSTER_COLUMNS = 4;
+const ROSTER_ROWS = 8;                   // par page
+const ROSTER_SIZE = 0.85;
 const TITLE_HEIGHT = 92;
 const ROW_HEIGHT = 84;
 const PANEL_DISTANCE = 1.6;              // m, au plus
@@ -48,7 +53,7 @@ export function createCharacterMenu({ scene, camera, onChange, onPlay }) {
     const characters = [];
     const markers = markerMaterial();
     const raycaster = new THREE.Raycaster();
-    let open = null;                     // { content, mesh, ctx, texture, hovered, loading, selected }
+    let open = null;                     // { content, mesh, ctx, texture, hovered, loading, drawn }
 
     function add(character) {
         characters.push(character);
@@ -60,19 +65,26 @@ export function createCharacterMenu({ scene, camera, onChange, onPlay }) {
         placeMarker(character);
     }
 
+    function remove(character) {
+        characters.splice(characters.indexOf(character), 1);
+        if (open?.content.character === character) close();
+    }
+
     function placeMarker({ marker, mesh }) {
         mesh.geometry.computeBoundingBox();
         marker.position.y = mesh.geometry.boundingBox.max.y * mesh.scale.y + 0.2;
     }
 
-    // Contenu d'un menu : { character, labels, selected(), choose(row) }
+    // Contenu d'un menu : { title, items(), choose(i) }, et selon les cas character,
+    // columns et size. Un élément : { label, selected, action } ; action = bouton.
     function costumeMenu(character) {
         return {
             character,
-            labels: character.outfits.map(({ label }) => label),
-            selected: () => character.current,
-            async choose(row) {
-                await character.wear(row);
+            title: () => character.name,
+            items: () => character.outfits.map(({ label }, i) => ({ label, selected: i === character.current })),
+            async choose(i) {
+                if (i === character.current) return;
+                await character.wear(i);
                 placeMarker(character);
                 onChange();
             }
@@ -81,19 +93,56 @@ export function createCharacterMenu({ scene, camera, onChange, onPlay }) {
 
     function animationMenu(character) {
         const names = Object.keys(ANIMATIONS);
+        const playing = () => character.mesh.userData.animator.playing;
         return {
             character,
-            labels: names.map((name) => ANIMATIONS[name].label),
-            selected: () => names.indexOf(character.mesh.userData.animator.playing),
-            choose: (row) => onPlay(character, names[row])
+            title: () => character.name,
+            items: () => names.map((name) => ({ label: ANIMATIONS[name].label, selected: name === playing() })),
+            choose(i) {
+                if (names[i] !== playing()) onPlay(character, names[i]);
+            }
         };
     }
 
+    let rosterPage = 0;
+    function rosterMenu(roster) {
+        const perPage = ROSTER_COLUMNS * ROSTER_ROWS;
+        const pages = Math.ceil(roster.entries.length / perPage);
+        const visible = () => roster.entries.slice(rosterPage * perPage, (rosterPage + 1) * perPage);
+        const turn = (by) => { rosterPage = (rosterPage + by + pages) % pages; };
+        const actions = [
+            { label: '◀  Précédents', run: () => turn(-1) },
+            { label: 'Suivants  ▶', run: () => turn(1) },
+            { label: '10 au hasard', run: roster.shuffle },
+            { label: 'Tout retirer', run: roster.clear }
+        ];
+        return {
+            columns: ROSTER_COLUMNS,
+            size: ROSTER_SIZE,
+            title: () => `Personnages : ${roster.count} sur ${roster.entries.length}  —  page ${rosterPage + 1}/${pages}`,
+            items() {
+                const items = visible().map(({ name, state }) => ({
+                    label: { loading: `${name}…`, failed: `${name} (échec)` }[state] ?? name,
+                    selected: state === 'on' || state === 'loading'
+                }));
+                while (items.length < perPage) items.push(null);
+                return [...items, ...actions.map(({ label }) => ({ label, action: true }))];
+            },
+            choose(i) {
+                if (i >= perPage) actions[i - perPage].run();
+                else roster.toggle(visible()[i]);
+            }
+        };
+    }
+
+    const signature = ({ title, items }) => JSON.stringify([title(), items()]);
+
     function draw() {
         const { ctx, texture, content, hovered, loading } = open;
-        const { character, labels } = content;
-        open.selected = content.selected();
+        open.drawn = signature(content);
         const { width, height } = ctx.canvas;
+        const columns = content.columns ?? 1;
+        const cell = (width - 24) / columns;
         ctx.clearRect(0, 0, width, height);
         ctx.fillStyle = 'rgba(20, 24, 40, 0.94)';
         ctx.strokeStyle = GOLD;
@@ -105,46 +154,56 @@ export function createCharacterMenu({ scene, camera, onChange, onPlay }) {
         ctx.textBaseline = 'middle';
         ctx.fillStyle = GOLD;
         ctx.font = 'bold 40px "Segoe UI", sans-serif';
-        ctx.fillText(character.name, 32, TITLE_HEIGHT / 2 + 4, width - 64);
-        labels.forEach((label, i) => {
-            const y = TITLE_HEIGHT + i * ROW_HEIGHT;
-            if (i === hovered) {
-                ctx.fillStyle = 'rgba(255, 209, 102, 0.25)';
-                ctx.fillRect(12, y, width - 24, ROW_HEIGHT - 6);
+        ctx.fillText(content.title(), 32, TITLE_HEIGHT / 2 + 4, width - 64);
+        ctx.font = '31px "Segoe UI", sans-serif';
+        content.items().forEach((item, i) => {
+            if (!item) return;
+            const x = 12 + (i % columns) * cell;
+            const y = TITLE_HEIGHT + Math.floor(i / columns) * ROW_HEIGHT;
+            if (i === hovered || item.action) {
+                ctx.fillStyle = `rgba(255, 209, 102, ${i === hovered ? 0.25 : 0.1})`;
+                ctx.fillRect(x + (item.action ? 4 : 0), y, cell - (item.action ? 8 : 0), ROW_HEIGHT - 6);
             }
-            const selected = i === open.selected;
-            ctx.fillStyle = selected ? GOLD : '#ffffff';
-            ctx.font = '31px "Segoe UI", sans-serif';
-            const text = i === loading ? 'Chargement…' : label;
-            ctx.fillText(`${selected ? '●' : '○'}  ${text}`, 32, y + ROW_HEIGHT / 2 - 3, width - 64);
+            ctx.fillStyle = item.selected || item.action ? GOLD : '#ffffff';
+            const text = i === loading ? 'Chargement…' : item.label;
+            const bullet = item.action ? '' : `${item.selected ? '●' : '○'}  `;
+            ctx.fillText(bullet + text, x + 20, y + ROW_HEIGHT / 2 - 3, cell - 40);
         });
         texture.needsUpdate = true;
     }
 
     function show(content) {
         close();
-        const { character, labels } = content;
-        const height = TITLE_HEIGHT + labels.length * ROW_HEIGHT + 12;
-        const { ctx, texture } = canvasTexture(PANEL_WIDTH, height);
+        const { character, columns = 1, size = PANEL_SIZE } = content;
+        const width = columns > 1 ? columns * COLUMN_WIDTH : PANEL_WIDTH;
+        const height = TITLE_HEIGHT + Math.ceil(content.items().length / columns) * ROW_HEIGHT + 12;
+        const { ctx, texture } = canvasTexture(width, height);
         const mesh = new THREE.Mesh(
-            new THREE.PlaneGeometry(1, height / PANEL_WIDTH),
+            new THREE.PlaneGeometry(1, height / width),
             new THREE.MeshBasicMaterial({ map: texture, transparent: true, depthTest: false, fog: false }));
         mesh.renderOrder = 100;
 
-        // Entre le joueur et le personnage, décalé à droite pour ne pas le cacher
         const eye = camera.getWorldPosition(new THREE.Vector3());
-        const toward = character.group.getWorldPosition(new THREE.Vector3()).sub(eye).setY(0);
-        const distance = Math.min(toward.length() * 0.8, PANEL_DISTANCE);
+        const toward = new THREE.Vector3();
+        let distance = PANEL_DISTANCE;
+        if (character) {
+            character.group.getWorldPosition(toward).sub(eye).setY(0);
+            distance = Math.min(toward.length() * 0.8, PANEL_DISTANCE);
+        } else {
+            camera.getWorldDirection(toward).setY(0);
+        }
         toward.normalize();
-        const right = new THREE.Vector3().crossVectors(toward, new THREE.Vector3(0, 1, 0));
-        mesh.position.copy(eye)
-            .addScaledVector(toward, distance)
-            .addScaledVector(right, distance * 0.42);
+        mesh.position.copy(eye).addScaledVector(toward, distance);
+        if (character) {
+            // Entre le joueur et le personnage, décalé à droite pour ne pas le cacher
+            const right = new THREE.Vector3().crossVectors(toward, new THREE.Vector3(0, 1, 0));
+            mesh.position.addScaledVector(right, distance * 0.42);
+        }
         mesh.lookAt(eye);
-        mesh.scale.setScalar(distance * PANEL_SIZE);
+        mesh.scale.setScalar(distance * size);
         mesh.updateMatrixWorld();
         scene.add(mesh);
-        open = { content, mesh, ctx, texture, hovered: -1, loading: -1, selected: -1 };
+        open = { content, mesh, ctx, texture, hovered: -1, loading: -1, drawn: '' };
         draw();
     }
 
@@ -157,15 +216,19 @@ export function createCharacterMenu({ scene, camera, onChange, onPlay }) {
         open = null;
     }
 
-    // Numéro de ligne visée, -1 sur le reste du panneau, null en dehors
-    function rowAt(ray) {
+    // Numéro de l'élément visé, -1 sur le reste du panneau, null en dehors
+    function itemAt(ray) {
         if (!open) return null;
         raycaster.ray.copy(ray);
         const hit = raycaster.intersectObject(open.mesh)[0];
         if (!hit) return null;
-        const { height } = open.ctx.canvas;
+        const { width, height } = open.ctx.canvas;
+        const { columns = 1 } = open.content;
         const row = Math.floor(((1 - hit.uv.y) * height - TITLE_HEIGHT) / ROW_HEIGHT);
-        return row >= 0 && row < open.content.labels.length ? row : -1;
+        const column = Math.floor(((hit.uv.x * width - 12) / (width - 24)) * columns);
+        if (row < 0 || column < 0 || column >= columns) return -1;
+        const i = row * columns + column;
+        return open.content.items()[i] ? i : -1;
     }
 
     /** Personnage visé (par son corps ou son repère), ou null. */
@@ -177,16 +240,19 @@ export function createCharacterMenu({ scene, camera, onChange, onPlay }) {
         return hit?.object.parent.userData.character ?? null;
     }
 
-    async function choose(row) {
+    async function choose(i) {
         const menu = open;
         const { content } = menu;
-        if (row < 0 || row === content.selected() || menu.loading >= 0) return;
-        menu.loading = row;
-        draw();
+        if (i < 0 || menu.loading >= 0) return;
         try {
-            await content.choose(row);
+            const pending = content.choose(i);
+            if (pending) {
+                menu.loading = i;
+                draw();
+                await pending;
+            }
         } catch (error) {
-            console.error(`Erreur dans le menu de ${content.character.name} :`, error);
+            console.error(`Erreur dans le menu « ${content.title()} » :`, error);
         }
         menu.loading = -1;
         if (open === menu) draw();
@@ -195,15 +261,15 @@ export function createCharacterMenu({ scene, camera, onChange, onPlay }) {
     /** Clic gauche ou gâchette droite. Renvoie true si le panneau a utilisé le clic. */
     function select(ray) {
         if (!open) return false;
-        const row = rowAt(ray);
-        if (row === null) close();
-        else choose(row);
+        const i = itemAt(ray);
+        if (i === null) close();
+        else choose(i);
         return true;
     }
 
     // Ouvre un menu pour le personnage visé, ou valide si le panneau est visé
     function toggle(ray, isAvailable, createContent) {
-        if (rowAt(ray) !== null) {
+        if (itemAt(ray) !== null) {
             select(ray);
             return;
         }
@@ -222,11 +288,17 @@ export function createCharacterMenu({ scene, camera, onChange, onPlay }) {
         toggle(ray, ({ mesh }) => !!mesh.userData.animator, animationMenu);
     }
 
+    /** Bouton X ou A : ouvre ou ferme la liste des personnages. */
+    function toggleRoster(roster) {
+        if (open && !open.content.character) close();
+        else show(rosterMenu(roster));
+    }
+
     /** À appeler à chaque image avec les rayons de pointage actifs. */
     function update(rays) {
         if (!open) return;
-        const hovered = rays.map(rowAt).find((row) => row !== null) ?? -1;
-        if (hovered === open.hovered && open.selected === open.content.selected()) return;
+        const hovered = rays.map(itemAt).find((i) => i !== null) ?? -1;
+        if (hovered === open.hovered && open.drawn === signature(open.content)) return;
         open.hovered = hovered;
         draw();
     }
@@ -236,5 +308,5 @@ export function createCharacterMenu({ scene, camera, onChange, onPlay }) {
         if (!visible) close();
     }
 
-    return { add, characterAt, select, costumes, animations, update, setMarkersVisible };
+    return { add, remove, characterAt, select, costumes, animations, toggleRoster, close, update, setMarkersVisible };
 }

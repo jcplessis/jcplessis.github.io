@@ -279,6 +279,7 @@ export function createRestingMesh(skinned) {
     skinned.frustumCulled = false;
     skinned.castShadow = true;
 
+    mesh.userData.articulated = skinned;      // à libérer avec lui
     mesh.userData.animator = createAnimator({
         rig,
         createCloth: () => createCloth(skinned),

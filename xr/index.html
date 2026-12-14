@@ -18,6 +18,42 @@
             max-width: 300px;
         }
         #info summary { cursor: pointer; font-weight: bold; user-select: none; }
+        #picker {
+            position: absolute;
+            top: 10px;
+            right: 10px;
+            box-sizing: border-box;
+            width: 250px;
+            max-height: calc(100vh - 20px);
+            background-color: rgba(0, 0, 0, 0.7);
+            color: white;
+            padding: 10px;
+            font-family: Arial, sans-serif;
+            font-size: 14px;
+        }
+        body.with-fps #picker { top: 46px; max-height: calc(100vh - 56px); }
+        body.with-fps #picker .list { max-height: min(420px, calc(100vh - 196px)); }
+        #fps {
+            position: absolute;
+            top: 10px;
+            right: 10px;
+            box-sizing: border-box;
+            width: 250px;
+            padding: 6px 10px;
+            background-color: rgba(0, 0, 0, 0.7);
+            color: white;
+            font: 14px Arial, sans-serif;
+            pointer-events: none;
+        }
+        #picker summary { cursor: pointer; font-weight: bold; user-select: none; }
+        #picker input[type=search] { box-sizing: border-box; width: 100%; margin: 10px 0 8px; padding: 5px; font: inherit; }
+        #picker .actions { display: flex; gap: 8px; }
+        #picker button { flex: 1; padding: 5px; font: inherit; cursor: pointer; }
+        #picker .list { margin-top: 8px; max-height: min(420px, calc(100vh - 160px)); overflow-y: auto; }
+        #picker label { display: flex; align-items: center; gap: 6px; padding: 4px 2px; cursor: pointer; }
+        #picker label:hover { background: rgba(255, 255, 255, 0.15); }
+        #picker [hidden], #picker[hidden] { display: none; }
+        #picker small { margin-left: auto; padding-right: 6px; color: #ffd166; }
         #crosshair {
             display: none;
             position: absolute;
@@ -32,7 +68,7 @@
             pointer-events: none;
         }
         body.pointer-locked #crosshair { display: block; }
-        body.clean-view #info, body.clean-view #VRButton, body.clean-view #crosshair { display: none !important; }
+        body.clean-view #info, body.clean-view #picker, body.clean-view #VRButton, body.clean-view #crosshair { display: none !important; }
     </style>
 </head>
 <body>
@@ -40,9 +76,12 @@
     <details id="info" open>
         <summary>Aide</summary>
         <div>Remarque : WebXR exige HTTPS (ou localhost). Si la page ne propose pas ENTER VR, vérifiez l'accès via HTTPS et que votre navigateur prend en charge WebXR.</div>
-        <div>Sur PC : ZQSD ou flèches pour se déplacer, Espace pour monter, Ctrl gauche pour descendre, clic puis souris pour regarder, Échap pour libérer la souris. Clic sur un personnage pour l'animer au hasard, clic molette pour choisir l'animation. Clic droit sur un personnage marqué d'un cintre pour changer son costume. H pour masquer l'interface.</div>
-        <div>En VR : stick gauche pour se déplacer, stick droit pour tourner. Gâchette droite sur un personnage pour l'animer au hasard, gâchette gauche pour ses costumes, bouton latéral pour choisir l'animation.</div>
+        <div>Sur PC : ZQSD ou flèches pour se déplacer, Espace pour monter, Ctrl gauche pour descendre, clic puis souris pour regarder, Échap pour libérer la souris. Clic sur un personnage pour l'animer au hasard, clic molette pour choisir l'animation. Clic droit sur un personnage marqué d'un cintre pour changer son costume. P pour ajouter ou retirer des personnages. H pour masquer l'interface.</div>
+        <div>En VR : stick gauche pour se déplacer, stick droit pour tourner. Gâchette droite sur un personnage pour l'animer au hasard, gâchette gauche pour ses costumes, bouton latéral pour choisir l'animation. Bouton X ou A pour ajouter ou retirer des personnages.</div>
         <div id="debug" style="max-height: 600px; overflow: auto;"></div>
+    </details>
+    <details id="picker" hidden>
+        <summary>Personnages</summary>
     </details>
     <script type="importmap">
     {
@@ -57,8 +96,9 @@
         import * as THREE from 'three';
         import { VRButton } from 'three/addons/webxr/VRButton.js';
         import { createLandscape, WALK_RADIUS } from './landscape.js';
-        import { loadCharacters } from './characters.js';
+        import { createRoster } from './characters.js';
         import { createCharacterMenu } from './character-menu.js';
+        import { setupCharacterPicker } from './character-picker.js';
         import { createFpsMeter } from './fps-meter.js';
 
         const debugEl = document.getElementById('debug');
@@ -76,6 +116,7 @@
         }
 
         let renderer, scene, camera, cameraRig, updateLandscape, updateFps, menu;
+        let roster = null;       // les personnages, s'il y a un choix à faire
         const playerPosition = new THREE.Vector3();
         let clock = new THREE.Clock();
 
@@ -104,25 +145,38 @@ function init() {
     }
 
     updateLandscape = createLandscape(scene);
-    updateFps = createFpsMeter(camera);
+    updateFps = createFpsMeter(camera, renderer);
 
     const refreshShadows = () => { renderer.shadowMap.needsUpdate = true; };
     menu = createCharacterMenu({ scene, camera, onChange: refreshShadows, onPlay: animateCharacter });
-    loadCharacters({
+    createRoster({
         prepare: enableShadows,
-        onCharacter(character) {
+        onAdd(character) {
             scene.add(character.group);
             menu.add(character);
             characters.push(character);
             menu.setMarkersVisible(interfaceVisible);
             refreshShadows();
+        },
+        onRemove(character) {
+            scene.remove(character.group);
+            menu.remove(character);
+            characters.splice(characters.indexOf(character), 1);
+            activeAnimators.delete(character.mesh.userData.animator);
+            if (focused === character) focused = null;
+            refreshShadows();
         }
+    }).then((created) => {
+        if (created.entries.length < 2) return;
+        roster = created;
+        setupCharacterPicker(document.getElementById('picker'), roster);
     }).catch((error) => console.error('Erreur personnages :', error));
 
     window.addEventListener('resize', onWindowResize);
     setupHelp();
     setupDesktopControls();
     setupControllers();
+    renderer.xr.addEventListener('sessionend', () => menu.close());
 }
 
 
@@ -139,9 +193,16 @@ const UP = new THREE.Vector3(0, 1, 0);
 let turnReady = true;
 
 // Joystick gauche : avancer / reculer / pas de côté. Joystick droit : rotation.
+let rosterButtonHeld = false;
+
 function handleControllers(delta) {
     const session = renderer.xr.getSession();
     if (!session) return;
+
+    // Bouton X (gauche) ou A (droite), une fois par appui
+    const pressed = [...session.inputSources].some(({ gamepad }) => gamepad?.buttons[4]?.pressed);
+    if (pressed && !rosterButtonHeld && roster) menu.toggleRoster(roster);
+    rosterButtonHeld = pressed;
 
     for (const input of session.inputSources) {
         if (!input.gamepad) continue;
@@ -248,9 +309,14 @@ function setupHelp() {
     start();
 }
 
+// Frappe dans la recherche, ou Espace sur un bouton ou une case du panneau
+function isForPicker({ target, code }) {
+    return target.type === 'search' || (code === 'Space' && !!target.closest?.('#picker'));
+}
+
 function setupDesktopControls() {
     window.addEventListener('keydown', (e) => {
-        if (!(e.code in KEY_AXES) || e.metaKey || e.altKey) return;
+        if (!(e.code in KEY_AXES) || e.metaKey || e.altKey || isForPicker(e)) return;
         // Ctrl sert à descendre : évite Ctrl+S, Ctrl+D... et qu'Espace clique un bouton
         e.preventDefault();
         pressedKeys.add(e.code);
@@ -259,7 +325,13 @@ function setupDesktopControls() {
     window.addEventListener('blur', () => pressedKeys.clear());
 
     window.addEventListener('keydown', (e) => {
-        if (e.code !== 'KeyH' || e.repeat || e.ctrlKey || e.metaKey || e.altKey) return;
+        if (e.repeat || e.ctrlKey || e.metaKey || e.altKey || isForPicker(e)) return;
+        if (e.code === 'KeyP' && roster && interfaceVisible) {
+            const picker = document.getElementById('picker');
+            picker.open = !picker.open;
+            if (picker.open) document.exitPointerLock();     // rend la souris
+        }
+        if (e.code !== 'KeyH') return;
         interfaceVisible = !interfaceVisible;
         document.body.classList.toggle('clean-view', !interfaceVisible);
         menu.setMarkersVisible(interfaceVisible);
