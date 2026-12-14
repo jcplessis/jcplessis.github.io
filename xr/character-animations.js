@@ -7,6 +7,7 @@ const ease = (x) => { const c = clamp01(x); return c * c * (3 - 2 * c); };
 
 export const ANIMATIONS = {
     wave: {
+        label: "Salut",
         duration: 3,
         pose(t, p) {
             const swing = sin(t * 2 * PI * 1.7);
@@ -20,6 +21,7 @@ export const ANIMATIONS = {
         }
     },
     bow: {
+        label: "Révérence",
         duration: 2.8,
         pose(t, p) {
             const down = ease((t - 0.1) / 0.8) * ease((2.6 - t) / 0.8);
@@ -33,6 +35,7 @@ export const ANIMATIONS = {
         }
     },
     jump: {
+        label: "Saut de joie",
         duration: 2.4,
         pose(t, p) {
             // Deux sauts : élan, envol, réception
@@ -52,6 +55,7 @@ export const ANIMATIONS = {
         }
     },
     twirl: {
+        label: "Pirouette",
         duration: 2.6,
         pose(t, p) {
             const turn = ease((t - 0.35) / 1.8);
@@ -67,6 +71,7 @@ export const ANIMATIONS = {
         }
     },
     dance: {
+        label: "Danse",
         duration: 6.4,
         pose(t, p) {
             const beat = t * 2 * PI * 0.95;
@@ -83,6 +88,7 @@ export const ANIMATIONS = {
         }
     },
     stretch: {
+        label: "Étirement",
         duration: 3.6,
         pose(t, p) {
             const reach = ease(t / 1.1) * ease((3.6 - t) / 0.9);

@@ -39,7 +39,7 @@
     <div id="info">
         <div><strong>WebXR — Scène 3D</strong></div>
         <div>Remarque : WebXR exige HTTPS (ou localhost). Si la page ne propose pas ENTER VR, vérifiez l'accès via HTTPS et que votre navigateur prend en charge WebXR.</div>
-        <div>Sur PC : ZQSD ou flèches pour se déplacer, Espace pour monter, Ctrl gauche pour descendre, clic puis souris pour regarder, Échap pour libérer la souris. Clic sur un personnage pour l'animer ; celui que vous regardez s'anime tout seul. Clic droit sur un personnage marqué d'un cintre pour changer son costume. H pour masquer l'interface.</div>
+        <div>Sur PC : ZQSD ou flèches pour se déplacer, Espace pour monter, Ctrl gauche pour descendre, clic puis souris pour regarder, Échap pour libérer la souris. Clic sur un personnage pour l'animer au hasard, clic molette pour choisir l'animation. Clic droit sur un personnage marqué d'un cintre pour changer son costume. H pour masquer l'interface.</div>
         <div id="debug" style="max-height: 600px; overflow: auto;"></div>
     <script type="importmap">
     {
@@ -54,7 +54,7 @@
         import { VRButton } from 'three/addons/webxr/VRButton.js';
         import { createLandscape, WALK_RADIUS } from './landscape.js';
         import { loadLocalModels } from './local-models.js';
-        import { createCostumePicker } from './costume-picker.js';
+        import { createCharacterMenu } from './character-menu.js';
 
         const debugEl = document.getElementById('debug');
         const log = (msg) => {
@@ -70,7 +70,7 @@
                 .catch(err => log(`isSessionSupported error : ${err}`));
         }
 
-        let renderer, scene, camera, cameraRig, updateLandscape, costumes;
+        let renderer, scene, camera, cameraRig, updateLandscape, menu;
         const playerPosition = new THREE.Vector3();
         let clock = new THREE.Clock();
 
@@ -101,14 +101,14 @@ function init() {
     updateLandscape = createLandscape(scene);
 
     const refreshShadows = () => { renderer.shadowMap.needsUpdate = true; };
-    costumes = createCostumePicker({ scene, camera, onChange: refreshShadows });
+    menu = createCharacterMenu({ scene, camera, onChange: refreshShadows, onPlay: animateCharacter });
     loadLocalModels({
         prepare: enableShadows,
         onCharacter(character) {
             scene.add(character.group);
-            costumes.add(character);
+            menu.add(character);
             characters.push(character);
-            costumes.setMarkersVisible(interfaceVisible);
+            menu.setMarkersVisible(interfaceVisible);
             refreshShadows();
         }
     }).catch((error) => console.error('Erreur modèles locaux:', error));
@@ -236,7 +236,7 @@ function setupDesktopControls() {
         if (e.code !== 'KeyH' || e.repeat || e.ctrlKey || e.metaKey || e.altKey) return;
         interfaceVisible = !interfaceVisible;
         document.body.classList.toggle('clean-view', !interfaceVisible);
-        costumes.setMarkersVisible(interfaceVisible);
+        menu.setMarkersVisible(interfaceVisible);
     });
 
     const canvas = renderer.domElement;
@@ -246,10 +246,14 @@ function setupDesktopControls() {
     });
     canvas.addEventListener('mousedown', async (e) => {
         trackMouse(e);
-        if (e.button === 2) costumes.menu(mouseRay());
+        if (e.button === 2) menu.costumes(mouseRay());
+        if (e.button === 1) {
+            e.preventDefault();      // pas de défilement automatique
+            menu.animations(mouseRay());
+        }
         clickedCharacter = null;
-        if (e.button !== 0 || costumes.select(mouseRay())) return;
-        clickedCharacter = costumes.characterAt(mouseRay());
+        if (e.button !== 0 || menu.select(mouseRay())) return;
+        clickedCharacter = menu.characterAt(mouseRay());
         dragDistance = 0;
         if (clickedCharacter) return;
         // Si la capture est refusée, on peut toujours regarder en glissant
@@ -291,9 +295,9 @@ function mouseRay() {
 }
 
 // La physique des tissus est trop lourde pour le casque tant qu'elle n'y est pas mesurée
-function animateCharacter(character) {
+function animateCharacter(character, name) {
     const animator = character.mesh.userData.animator;
-    if (animator?.play({ physics: !renderer.xr.isPresenting })) activeAnimators.add(animator);
+    if (animator?.play({ name, physics: !renderer.xr.isPresenting })) activeAnimators.add(animator);
 }
 
 // Le personnage le plus centré dans le champ de vision. Si le regard en traverse
@@ -351,7 +355,7 @@ function updateAnimations(delta) {
     renderer.shadowMap.needsUpdate = true;
 }
 
-// Manettes : gâchette gauche = menu des costumes,
+// Manettes : gâchette gauche = menu des costumes, préhension = menu des animations,
 // gâchette droite = valider dans le menu, sinon animer le personnage visé
 function setupControllers() {
     const line = new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(), new THREE.Vector3(0, 0, -1)]);
@@ -367,12 +371,13 @@ function setupControllers() {
         controller.addEventListener('selectstart', () => {
             const ray = controllerRay(controller);
             if (controllers.get('left') === controller) {
-                costumes.menu(ray);
-            } else if (!costumes.select(ray)) {
-                const character = costumes.characterAt(ray);
+                menu.costumes(ray);
+            } else if (!menu.select(ray)) {
+                const character = menu.characterAt(ray);
                 if (character) animateCharacter(character);
             }
         });
+        controller.addEventListener('squeezestart', () => menu.animations(controllerRay(controller)));
         cameraRig.add(controller);
     }
 }
@@ -415,7 +420,7 @@ function handleKeyboard(delta) {
                 updateLandscape(clock.elapsedTime, playerPosition);
                 updateFocus(delta);
                 updateAnimations(delta);
-                costumes.update(renderer.xr.isPresenting
+                menu.update(renderer.xr.isPresenting
                     ? [...controllers.values()].map(controllerRay)
                     : [mouseRay()]);
                 renderer.render(scene, camera);

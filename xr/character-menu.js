@@ -1,6 +1,7 @@
-// Choix des costumes : un repère flotte au-dessus des personnages qui en ont
-// plusieurs, et un panneau 3D (commun au PC et à la VR) permet d'en changer.
+// Menus des personnages, dans un panneau 3D commun au PC et à la VR : costumes
+// (un repère flotte au-dessus des personnages qui en ont plusieurs) et animations.
 import * as THREE from 'three';
+import { ANIMATIONS } from './character-animations.js';
 
 const GOLD = '#ffd166';
 const PANEL_WIDTH = 512;                 // pixels du canvas
@@ -39,11 +40,15 @@ function markerMaterial() {
     return new THREE.SpriteMaterial({ map: texture, fog: false });
 }
 
-export function createCostumePicker({ scene, camera, onChange }) {
+/**
+ * onChange() : un costume a changé.
+ * onPlay(character, name) : une animation a été choisie.
+ */
+export function createCharacterMenu({ scene, camera, onChange, onPlay }) {
     const characters = [];
     const markers = markerMaterial();
     const raycaster = new THREE.Raycaster();
-    let open = null;                     // { character, mesh, ctx, texture, hovered, loading }
+    let open = null;                     // { content, mesh, ctx, texture, hovered, loading, selected }
 
     function add(character) {
         characters.push(character);
@@ -60,8 +65,34 @@ export function createCostumePicker({ scene, camera, onChange }) {
         marker.position.y = mesh.geometry.boundingBox.max.y * mesh.scale.y + 0.2;
     }
 
+    // Contenu d'un menu : { character, labels, selected(), choose(row) }
+    function costumeMenu(character) {
+        return {
+            character,
+            labels: character.outfits.map(({ label }) => label),
+            selected: () => character.current,
+            async choose(row) {
+                await character.wear(row);
+                placeMarker(character);
+                onChange();
+            }
+        };
+    }
+
+    function animationMenu(character) {
+        const names = Object.keys(ANIMATIONS);
+        return {
+            character,
+            labels: names.map((name) => ANIMATIONS[name].label),
+            selected: () => names.indexOf(character.mesh.userData.animator.playing),
+            choose: (row) => onPlay(character, names[row])
+        };
+    }
+
     function draw() {
-        const { ctx, texture, character, hovered, loading } = open;
+        const { ctx, texture, content, hovered, loading } = open;
+        const { character, labels } = content;
+        open.selected = content.selected();
         const { width, height } = ctx.canvas;
         ctx.clearRect(0, 0, width, height);
         ctx.fillStyle = 'rgba(20, 24, 40, 0.94)';
@@ -75,13 +106,13 @@ export function createCostumePicker({ scene, camera, onChange }) {
         ctx.fillStyle = GOLD;
         ctx.font = 'bold 40px "Segoe UI", sans-serif';
         ctx.fillText(character.name, 32, TITLE_HEIGHT / 2 + 4, width - 64);
-        character.outfits.forEach(({ label }, i) => {
+        labels.forEach((label, i) => {
             const y = TITLE_HEIGHT + i * ROW_HEIGHT;
             if (i === hovered) {
                 ctx.fillStyle = 'rgba(255, 209, 102, 0.25)';
                 ctx.fillRect(12, y, width - 24, ROW_HEIGHT - 6);
             }
-            const selected = i === character.current;
+            const selected = i === open.selected;
             ctx.fillStyle = selected ? GOLD : '#ffffff';
             ctx.font = '31px "Segoe UI", sans-serif';
             const text = i === loading ? 'Chargement…' : label;
@@ -90,9 +121,10 @@ export function createCostumePicker({ scene, camera, onChange }) {
         texture.needsUpdate = true;
     }
 
-    function show(character) {
+    function show(content) {
         close();
-        const height = TITLE_HEIGHT + character.outfits.length * ROW_HEIGHT + 12;
+        const { character, labels } = content;
+        const height = TITLE_HEIGHT + labels.length * ROW_HEIGHT + 12;
         const { ctx, texture } = canvasTexture(PANEL_WIDTH, height);
         const mesh = new THREE.Mesh(
             new THREE.PlaneGeometry(1, height / PANEL_WIDTH),
@@ -112,7 +144,7 @@ export function createCostumePicker({ scene, camera, onChange }) {
         mesh.scale.setScalar(distance * PANEL_SIZE);
         mesh.updateMatrixWorld();
         scene.add(mesh);
-        open = { character, mesh, ctx, texture, hovered: -1, loading: -1 };
+        open = { content, mesh, ctx, texture, hovered: -1, loading: -1, selected: -1 };
         draw();
     }
 
@@ -133,7 +165,7 @@ export function createCostumePicker({ scene, camera, onChange }) {
         if (!hit) return null;
         const { height } = open.ctx.canvas;
         const row = Math.floor(((1 - hit.uv.y) * height - TITLE_HEIGHT) / ROW_HEIGHT);
-        return row >= 0 && row < open.character.outfits.length ? row : -1;
+        return row >= 0 && row < open.content.labels.length ? row : -1;
     }
 
     /** Personnage visé (par son corps ou son repère), ou null. */
@@ -147,16 +179,14 @@ export function createCostumePicker({ scene, camera, onChange }) {
 
     async function choose(row) {
         const menu = open;
-        const { character } = menu;
-        if (row < 0 || row === character.current || menu.loading >= 0) return;
+        const { content } = menu;
+        if (row < 0 || row === content.selected() || menu.loading >= 0) return;
         menu.loading = row;
         draw();
         try {
-            await character.wear(row);
-            placeMarker(character);
-            onChange();
+            await content.choose(row);
         } catch (error) {
-            console.error(`Erreur chargement costume de ${character.name} :`, error);
+            console.error(`Erreur dans le menu de ${content.character.name} :`, error);
         }
         menu.loading = -1;
         if (open === menu) draw();
@@ -171,22 +201,32 @@ export function createCostumePicker({ scene, camera, onChange }) {
         return true;
     }
 
-    /** Clic droit ou gâchette gauche : ouvre le menu, ou valide s'il est visé. */
-    function menu(ray) {
+    // Ouvre un menu pour le personnage visé, ou valide si le panneau est visé
+    function toggle(ray, isAvailable, createContent) {
         if (rowAt(ray) !== null) {
             select(ray);
             return;
         }
         const character = characterAt(ray);
-        if (character?.marker) show(character);
+        if (character && isAvailable(character)) show(createContent(character));
         else close();
+    }
+
+    /** Clic droit ou gâchette gauche. */
+    function costumes(ray) {
+        toggle(ray, ({ outfits }) => outfits.length > 1, costumeMenu);
+    }
+
+    /** Clic molette ou bouton de préhension. */
+    function animations(ray) {
+        toggle(ray, ({ mesh }) => !!mesh.userData.animator, animationMenu);
     }
 
     /** À appeler à chaque image avec les rayons de pointage actifs. */
     function update(rays) {
         if (!open) return;
         const hovered = rays.map(rowAt).find((row) => row !== null) ?? -1;
-        if (hovered === open.hovered) return;
+        if (hovered === open.hovered && open.selected === open.content.selected()) return;
         open.hovered = hovered;
         draw();
     }
@@ -196,5 +236,5 @@ export function createCostumePicker({ scene, camera, onChange }) {
         if (!visible) close();
     }
 
-    return { add, characterAt, select, menu, update, setMarkersVisible };
+    return { add, characterAt, select, costumes, animations, update, setMarkersVisible };
 }

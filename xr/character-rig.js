@@ -261,6 +261,7 @@ export function createRestingMesh(skinned) {
 
     let current = null, last = null, time = 0;   // animation en cours
     let settledAt = 0;
+    let shownPose = null, previousPose = null;   // pour enchaîner deux animations
     let awake = false, idleTime = 0;
     let presence = 0;                            // monte de 0 à 1 au premier réveil
     let running = false, cloth = null;
@@ -298,7 +299,8 @@ export function createRestingMesh(skinned) {
     };
 
     mesh.userData.animator = {
-        get playing() { return !!current; },
+        /** Nom de l'animation en cours, ou null. */
+        get playing() { return current && last; },
         get awake() { return awake; },
         /** Réveille le personnage, avec la physique de ses tissus. */
         wake() {
@@ -309,9 +311,13 @@ export function createRestingMesh(skinned) {
         sleep() {
             awake = false;
         },
-        /** Lance une animation (au hasard par défaut), sauf s'il y en a déjà une. */
+        /**
+         * Lance une animation : celle demandée, quitte à enchaîner sur celle en
+         * cours, ou une au hasard s'il n'y en a pas déjà une.
+         */
         play({ name, physics = true } = {}) {
-            if (current) return false;
+            if (current && !name) return false;
+            previousPose = current ? shownPose : null;
             const choices = Object.keys(ANIMATIONS).filter((key) => key !== last);
             last = name ?? choices[Math.floor(Math.random() * choices.length)];
             current = ANIMATIONS[last];
@@ -340,6 +346,12 @@ export function createRestingMesh(skinned) {
                 pose = blend(pose, target, smoothstep(Math.min(time, current.duration - time), 0, BLEND_TIME));
                 pose.spin = target.spin;     // un tour complet ne doit pas se défaire
             }
+            if (previousPose && time < BLEND_TIME) {
+                // Au plus court : inutile de défaire un tour presque complet
+                const spin = Math.atan2(Math.sin(previousPose.spin), Math.cos(previousPose.spin));
+                pose = blend({ ...previousPose, spin }, pose, smoothstep(time, 0, BLEND_TIME));
+            }
+            shownPose = pose;
             rig.apply(pose, { cloth: !!cloth });
             if (cloth) withCloth(() => cloth.update(delta, frozenCloth ? 1 : alive));
             return true;
