@@ -36,7 +36,6 @@
     <script type="module">
         import * as THREE from 'three';
         import { VRButton } from 'three/addons/webxr/VRButton.js';
-        import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
         import { createLandscape, WALK_RADIUS } from './landscape.js';
         import { loadLocalModels } from './local-models.js';
 
@@ -54,7 +53,7 @@
                 .catch(err => log(`isSessionSupported error : ${err}`));
         }
 
-        let renderer, scene, camera, cameraRig, mixer, character, updateLandscape;
+        let renderer, scene, camera, cameraRig, updateLandscape;
         const playerPosition = new THREE.Vector3();
         let clock = new THREE.Clock();
 
@@ -73,6 +72,7 @@ function init() {
     renderer.setSize(window.innerWidth, window.innerHeight);
     renderer.xr.enabled = true;
     renderer.shadowMap.enabled = true;
+    renderer.shadowMap.autoUpdate = false; // décor immobile : ombres calculées une fois
     document.body.appendChild(renderer.domElement);
 
     try {
@@ -83,50 +83,10 @@ function init() {
 
     updateLandscape = createLandscape(scene);
 
-    const boxGeometry = new THREE.BoxGeometry(1, 1, 1);
-    const boxMaterial = new THREE.MeshStandardMaterial({ color: 0x00ff00 });
-    const cube = new THREE.Mesh(boxGeometry, boxMaterial);
-    cube.position.set(4, 0.5, -2);
-    cube.castShadow = true;
-    scene.add(cube);
-
-    const loader = new GLTFLoader();
-
-    loader.load(
-      'model.glb',
-      function (gltf) {
-        const model = gltf.scene;
-        model.position.set(-4, 0, -2);
-        model.scale.set(0.2, 0.2, 0.2);
-        enableShadows(model);
-        scene.add(model);
-      },
-      undefined,
-      function (error) {
-        console.error('Erreur chargement modèle GLTF:', error);
-      }
-    );
-
-     loader.load(
-      'test_animation.glb',
-      function (gltf) {
-        character = gltf.scene;
-        enableShadows(character);
-        scene.add(character);
-    
-        mixer = new THREE.AnimationMixer(character);
-        const action = mixer.clipAction(gltf.animations[0]);
-        action.play();
-      },
-      undefined,
-      function (error) {
-        console.error('Erreur chargement modèle GLTF:', error);
-      }
-    );
-
     loadLocalModels((model) => {
         enableShadows(model);
         scene.add(model);
+        renderer.shadowMap.needsUpdate = true;
     }).catch((error) => console.error('Erreur modèles locaux:', error));
 
     window.addEventListener('resize', onWindowResize);
@@ -207,7 +167,7 @@ const pressedKeys = new Set();
 
 function resetDesktopView() {
     camera.fov = 70;
-    camera.position.set(0, 1.6, 3);
+    camera.position.set(0, 1.6, 0);
     camera.rotation.set(0, 0, 0, 'YXZ');
 }
 
@@ -257,7 +217,6 @@ function handleKeyboard(delta) {
         function animate() {
             renderer.setAnimationLoop(() => {
                 const delta = clock.getDelta();
-                if (mixer) mixer.update(delta);
                 if (renderer.xr.isPresenting) handleControllers(delta);
                 else handleKeyboard(delta);
                 camera.getWorldPosition(playerPosition);

@@ -1,23 +1,68 @@
 // Modèles personnels, visibles uniquement sur le serveur de développement.
 // Ils vivent dans xr/local/ (exclu de git, car non redistribuables) et sont
 // décrits par xr/local/models.json :
-//   [{ "file": "perso/perso.pmx", "position": [2, 0, -1], "rotation": 0, "scale": 0.08 }]
-// rotation est en degrés ; position, rotation et scale sont facultatifs.
+//   [{ "file": "perso/perso.pmx" }, { "file": "autre.glb", "position": [2, 0, -1], "rotation": 90, "scale": 1 }]
+// Sans position, le modèle prend place dans les cercles autour du centre.
+// rotation est en degrés.
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 
 const FOLDER = 'local/';
 const MMD_SCALE = 0.08;      // 1 unité MMD ≈ 8 cm
+const FIRST_RADIUS = 6;      // rayon du premier cercle (m)
+const RING_GAP = 2.5;        // distance entre deux cercles
+const SPACING = 1.35;        // distance minimale entre deux voisins
+const PARALLEL_LOADS = 4;
+const EMISSIVE = 0.25;
 
 async function loadModel(file) {
     const url = FOLDER + file;
     if (/\.pm[dx]$/i.test(file)) {
         // Chargé à la demande : inutile sur le site public
         const { MMDLoader } = await import('three/addons/loaders/MMDLoader.js');
-        return { object: await new MMDLoader().loadAsync(url), defaultScale: MMD_SCALE };
+        // Certaines textures ont un % ou un # dans leur nom de fichier
+        const manager = new THREE.LoadingManager();
+        manager.setURLModifier((u) => (
+            u.startsWith(FOLDER) ? u.replace(/%/g, '%25').replace(/#/g, '%23') : u));
+        const skinned = await new MMDLoader(manager).loadAsync(url);
+        // Ces matériaux s'éclairent eux-mêmes : atténué, sinon délavé en plein soleil
+        for (const material of [skinned.material].flat()) material.emissive.multiplyScalar(EMISSIVE);
+        // Pas d'animation pour l'instant : un Mesh simple évite de recalculer
+        // des centaines d'os et d'expressions par personnage à chaque image
+        const geometry = skinned.geometry;
+        geometry.morphAttributes = {};
+        geometry.deleteAttribute('skinIndex');
+        geometry.deleteAttribute('skinWeight');
+        return { object: new THREE.Mesh(geometry, skinned.material), defaultScale: MMD_SCALE };
     }
     const gltf = await new GLTFLoader().loadAsync(url);
     return { object: gltf.scene, defaultScale: 1 };
+}
+
+// Répartit count places sur des cercles concentriques, tournées vers le centre
+function circlePlaces(count) {
+    // Juste assez de cercles, puis remplissage proportionnel à leur rayon
+    const radii = [];
+    let total = 0;
+    while (total * 2 * Math.PI < count * SPACING) {
+        radii.push(FIRST_RADIUS + radii.length * RING_GAP);
+        total += radii.at(-1);
+    }
+    const places = [];
+    let cumulated = 0;
+    radii.forEach((radius, ring) => {
+        cumulated += radius;
+        const n = Math.round((count * cumulated) / total) - places.length;
+        for (let i = 0; i < n; i++) {
+            // Un demi-pas de décalage un cercle sur deux, pour voir entre les rangs
+            const a = ((i + (ring % 2) / 2) / n) * 2 * Math.PI;
+            places.push({
+                position: [Math.sin(a) * radius, 0, -Math.cos(a) * radius],
+                rotation: -THREE.MathUtils.radToDeg(a)
+            });
+        }
+    });
+    return places;
 }
 
 /** Charge les modèles locaux et appelle onModel(object) pour chacun. */
@@ -27,15 +72,23 @@ export async function loadLocalModels(onModel) {
     const response = await fetch(FOLDER + 'models.json', { cache: 'no-store' });
     if (!response.ok) return;
 
-    for (const { file, position = [2, 0, -1], rotation = 0, scale } of await response.json()) {
-        try {
-            const { object, defaultScale } = await loadModel(file);
-            object.position.fromArray(position);
-            object.rotation.y = THREE.MathUtils.degToRad(rotation);
-            object.scale.setScalar(scale ?? defaultScale);
-            onModel(object);
-        } catch (error) {
-            console.error(`Erreur chargement modèle local ${file} :`, error);
+    const entries = await response.json();
+    const places = circlePlaces(entries.filter((entry) => !entry.position).length);
+    const queue = entries.map((entry) => ({ rotation: 0, ...(entry.position ? {} : places.shift()), ...entry }));
+
+    const worker = async () => {
+        while (queue.length) {
+            const { file, position, rotation, scale } = queue.shift();
+            try {
+                const { object, defaultScale } = await loadModel(file);
+                object.position.fromArray(position);
+                object.rotation.y = THREE.MathUtils.degToRad(rotation);
+                object.scale.setScalar(scale ?? defaultScale);
+                onModel(object);
+            } catch (error) {
+                console.error(`Erreur chargement modèle local ${file} :`, error);
+            }
         }
-    }
+    };
+    await Promise.all(Array.from({ length: PARALLEL_LOADS }, worker));
 }

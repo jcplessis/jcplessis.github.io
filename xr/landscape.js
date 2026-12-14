@@ -155,10 +155,10 @@ function addLights(scene) {
     scene.add(new THREE.HemisphereLight(0xdcecff, 0x7d8a55, 1.7));
 
     const sun = new THREE.DirectionalLight(0xfff0d0, 2.4);
-    sun.position.set(12, 18, 10);
+    sun.position.set(18, 27, 15);
     sun.castShadow = true;
-    sun.shadow.mapSize.set(1024, 1024);
-    Object.assign(sun.shadow.camera, { left: -7, right: 7, top: 7, bottom: -7, near: 1, far: 50 });
+    sun.shadow.mapSize.set(4096, 4096);
+    Object.assign(sun.shadow.camera, { left: -20, right: 20, top: 20, bottom: -20, near: 1, far: 70 });
     sun.shadow.normalBias = 0.03;
     scene.add(sun);
 }
