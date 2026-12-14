@@ -1,6 +1,6 @@
 // Physique des cheveux et des tissus, d'après les réglages fournis avec les modèles
-// MMD (masse, freinage, angle maximum, ressort de chaque pièce). Elle ne tourne
-// que pendant les animations : un monde physique par personnage animé.
+// MMD (masse, freinage, angle maximum, ressort de chaque pièce). Chaque personnage
+// éveillé a son propre monde physique, détruit dès qu'il se fige.
 import * as THREE from 'three';
 
 const AMMO_URL = 'https://unpkg.com/three@0.160.0/examples/jsm/libs/ammo.wasm.js';
@@ -9,6 +9,9 @@ const MAX_STEPS = 4;          // par image, au-delà la physique ralentit
 const STALL = 0.25;           // s, image trop longue : on repart de la pose
 const MAX_TURN = 20;          // rad/s, évite que de petites pièces se retournent d'un coup
 const MAX_STRETCH = 1;        // unité MMD (8 cm), évite que le tissu s'étire
+const GRAVITY = 98;           // réglage de three.js pour les modèles MMD
+const WIND = 14;              // même unité que la gravité
+const WIND_DIRECTION = new THREE.Vector3(0.8, 0, 0.5).normalize();   // celle de l'herbe
 const RIGID = /胸|chest/i;    // ces pièces suivent simplement le buste
 
 let ClothPhysics = null;      // défini une fois le moteur chargé
@@ -45,8 +48,15 @@ function defineClothPhysics(MMDPhysics) {
             const broadphase = new Ammo.btDbvtBroadphase();
             const solver = new Ammo.btSequentialImpulseConstraintSolver();
             const world = new Ammo.btDiscreteDynamicsWorld(dispatcher, broadphase, solver, config);
-            this.engine = [world, solver, broadphase, dispatcher, config];
+            this.force = new Ammo.btVector3(0, -GRAVITY, 0);
+            this.engine = [world, solver, broadphase, dispatcher, config, this.force];
             return world;
+        }
+
+        // Le vent s'ajoute à la gravité
+        setWind({ x, z }) {
+            this.force.setValue(x, -GRAVITY, z);
+            this.world.setGravity(this.force);
         }
 
         // Vitesse indépendante du nombre d'images par seconde
@@ -79,11 +89,13 @@ const local = new THREE.Matrix4();
 const position = new THREE.Vector3();
 const rotation = new THREE.Quaternion();
 const scale = new THREE.Vector3();
+const wind = new THREE.Vector3();
 
 class Cloth {
     /** Le squelette doit être dans sa position d'origine, bras écartés. */
     constructor(skinned) {
         this.skinned = skinned;
+        this.time = 0;
         const { rigidBodies, constraints } = skinned.geometry.userData.MMD;
         const { bones } = skinned.skeleton;
         const params = rigidBodies.map((body) => (
@@ -130,6 +142,10 @@ class Cloth {
 
     /** Avance la physique. weight : 0 = tissu au repos, 1 = tissu simulé. */
     update(delta, weight) {
+        this.time += delta;
+        const gust = 0.5 + 0.35 * Math.sin(this.time * 1.6) + 0.15 * Math.sin(this.time * 3.7);
+        this.skinned.parent.getWorldQuaternion(rotation).invert();
+        this.physics.setWind(wind.copy(WIND_DIRECTION).applyQuaternion(rotation).multiplyScalar(WIND * gust));
         this.inModelSpace(() => {
             if (delta > STALL) this.physics.reset();
             this.physics.update(Math.min(delta, STALL));

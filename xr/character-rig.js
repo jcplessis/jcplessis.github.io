@@ -221,9 +221,22 @@ function bakeGeometry({ geometry, skeleton }) {
     return baked;
 }
 
+// Au repos mais vivant : respiration et léger balancement
+function breathe(pose, time, weight) {
+    const breath = Math.sin(time * 1.5) * weight;
+    const sway = Math.sin(time * 0.6) * weight;
+    pose.lean += -0.012 * breath;
+    pose.nod += 0.012 * breath;
+    pose.tilt += 0.012 * sway;
+    pose.headTilt += -0.02 * sway;
+    for (const arm of [pose.left, pose.right]) arm.upper[0] += 0.015 * breath;
+    return pose;
+}
+
 /**
  * Transforme un SkinnedMesh MMD en Mesh statique au repos, avec
- * userData.animator : { play(), update(delta), stop() }.
+ * userData.animator : { playing, awake, wake(), sleep(), play(), update(delta), stop() }.
+ * Éveillé, le personnage respire et ses tissus bougent ; endormi, il est figé.
  */
 export function createRestingMesh(skinned) {
     keepUsefulMorphs(skinned);
@@ -234,7 +247,10 @@ export function createRestingMesh(skinned) {
     skinned.frustumCulled = false;
     skinned.castShadow = true;
 
-    let current = null, last = null, time = 0, cloth = null;
+    let current = null, last = null, time = 0;   // animation en cours
+    let awake = false, idleTime = 0;
+    let presence = 0;                            // 0 : pose figée, 1 : vivant
+    let running = false, cloth = null;
 
     const stopCloth = () => {
         cloth?.dispose();
@@ -249,8 +265,37 @@ export function createRestingMesh(skinned) {
             stopCloth();
         }
     };
+    // Remplace le modèle figé par le modèle articulé
+    const start = (physics) => {
+        if (running) return;
+        running = true;
+        presence = idleTime = 0;
+        skinned.scale.copy(mesh.scale);
+        if (physics) {
+            withCloth(() => {
+                rig.bindPose();
+                cloth = createCloth(skinned);
+                rig.apply(restPose(), { cloth: !!cloth });
+                cloth?.reset();
+            });
+        }
+        if (!cloth) rig.apply(restPose());
+        mesh.parent.add(skinned);
+        mesh.visible = false;
+    };
 
     mesh.userData.animator = {
+        get playing() { return !!current; },
+        get awake() { return awake; },
+        /** Réveille le personnage, avec la physique de ses tissus. */
+        wake() {
+            awake = true;
+            start(true);
+        },
+        /** Le laisse se figer, une fois son animation terminée. */
+        sleep() {
+            awake = false;
+        },
         /** Lance une animation (au hasard par défaut), sauf s'il y en a déjà une. */
         play({ name, physics = true } = {}) {
             if (current) return false;
@@ -258,42 +303,37 @@ export function createRestingMesh(skinned) {
             last = name ?? choices[Math.floor(Math.random() * choices.length)];
             current = ANIMATIONS[last];
             time = 0;
-            skinned.scale.copy(mesh.scale);
-            if (physics) {
-                withCloth(() => {
-                    rig.bindPose();
-                    cloth = createCloth(skinned);
-                    rig.apply(restPose(), { cloth: !!cloth });
-                    cloth?.reset();
-                });
-            }
-            if (!cloth) rig.apply(restPose());
-            mesh.parent.add(skinned);
-            mesh.visible = false;
+            start(physics);
             return true;
         },
-        /** Renvoie false une fois l'animation terminée. */
+        /** Renvoie false une fois le personnage figé. */
         update(delta) {
-            if (!current) return false;
+            if (!running) return false;
             time += delta;
-            // Avec la physique, le tissu a un instant de plus pour se poser
-            const end = current.duration + (cloth ? CLOTH_BLEND : 0);
-            if (time >= end) {
+            idleTime += delta;
+            if (current && time >= current.duration) current = null;
+
+            const change = delta / CLOTH_BLEND;
+            presence = THREE.MathUtils.clamp(presence + (current || awake ? change : -change), 0, 1);
+            if (!presence && !current && !awake) {
                 this.stop();
                 return false;
             }
-            const target = restPose();
-            const poseTime = Math.min(time, current.duration);
-            current.pose(poseTime, target);
-            const weight = smoothstep(Math.min(poseTime, current.duration - poseTime), 0, BLEND_TIME);
-            const pose = blend(restPose(), target, weight);
-            pose.spin = target.spin;     // un tour complet ne doit pas se défaire
+            const alive = smoothstep(presence, 0, 1);
+            let pose = breathe(restPose(), idleTime, alive);
+            if (current) {
+                const target = restPose();
+                current.pose(time, target);
+                pose = blend(pose, target, smoothstep(Math.min(time, current.duration - time), 0, BLEND_TIME));
+                pose.spin = target.spin;     // un tour complet ne doit pas se défaire
+            }
             rig.apply(pose, { cloth: !!cloth });
-            if (cloth) withCloth(() => cloth.update(delta, smoothstep(Math.min(time, end - time), 0, CLOTH_BLEND)));
+            if (cloth) withCloth(() => cloth.update(delta, alive));
             return true;
         },
         stop() {
             current = null;
+            awake = running = false;
             stopCloth();
             skinned.removeFromParent();
             mesh.visible = true;

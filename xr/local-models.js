@@ -109,7 +109,7 @@ export async function loadLocalModels({ prepare, onCharacter }) {
     if (!response.ok) return;
 
     const entries = await response.json();
-    loadClothPhysics();      // en arrière-plan, prêt pour les premières animations
+    await loadClothPhysics();      // le premier personnage éveillé en a besoin
     const places = circlePlaces(entries.filter((entry) => !entry.position).length);
     const queue = entries.map((entry) => ({
         rotation: 0,
