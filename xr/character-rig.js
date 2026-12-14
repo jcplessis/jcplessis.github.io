@@ -1,6 +1,7 @@
-// Pose et animation des modèles MMD, livrés bras écartés.
-// Au repos, un personnage est un Mesh statique dont la pose est figée dans la
+// Pose et animation des personnages, livrés bras écartés.
+// Au repos, un modèle MMD est un Mesh statique dont la pose est figée dans la
 // géométrie (gratuit à l'affichage). Son squelette ne sert que pendant une animation.
+// Les modèles VRM (vrm-character.js) partagent Rig et createAnimator.
 import * as THREE from 'three';
 import { ANIMATIONS } from './character-animations.js';
 import { createCloth, inModelSpace } from './cloth-physics.js';
@@ -37,12 +38,16 @@ function blend(from, to, weight) {
     return Object.fromEntries(Object.keys(from).map((key) => [key, blend(from[key], to[key], weight)]));
 }
 
-// Au repos, les os MMD sont alignés sur les axes du modèle (il regarde vers +Z)
-class Rig {
-    constructor(skinned) {
-        this.skinned = skinned;
-        this.bones = new Map(skinned.skeleton.bones.map((bone) => [bone.name, bone]));
-        skinned.updateMatrixWorld(true);
+// Au repos, les os sont alignés sur les axes du modèle (il regarde vers +Z)
+export class Rig {
+    /**
+     * object : objet à déplacer ; bones : Map des os par nom MMD, placés dans
+     * l'espace du modèle ; unit : longueur d'une unité MMD dans cet espace.
+     */
+    constructor({ object, bones, unit = 1 }) {
+        this.object = object;
+        this.bones = bones;
+        this.unit = unit;
         const at = (name) => {
             const bone = this.bones.get(name);
             return bone && new THREE.Vector3().setFromMatrixPosition(bone.matrixWorld);
@@ -56,19 +61,19 @@ class Rig {
         }
         const hip = at('左足'), ankle = at('左足首');
         this.legLength = hip && ankle ? hip.y - ankle.y : 0;
-        this.findSleeves();
+        this.sleeves = [];
     }
 
     // Manches : tissus (os soumis à la physique MMD) attachés directement au bras
-    findSleeves() {
+    findSleeves(skinned) {
         const armBones = new Set();
         for (const { side } of Object.values(this.arms)) {
             for (const [name, bone] of this.bones) {
                 if (name.startsWith(side) && /腕|ひじ|手捩|手首/.test(name)) armBones.add(bone);
             }
         }
-        const { bones } = this.skinned.skeleton;
-        const bodies = this.skinned.geometry.userData.MMD?.rigidBodies ?? [];
+        const { bones } = skinned.skeleton;
+        const bodies = skinned.geometry.userData.MMD?.rigidBodies ?? [];
         const cloth = new Set(bodies.filter(({ type }) => type > 0).map(({ boneIndex }) => bones[boneIndex]));
         this.sleeves = [...cloth]
             .filter((bone) => bone && !armBones.has(bone) && armBones.has(bone.parent))
@@ -126,13 +131,19 @@ class Rig {
         for (const [bone, share] of [['手捩', 1], ['手捩1', 0.25], ['手捩2', 0.5], ['手捩3', 0.75]]) {
             this.bones.get(side + bone)?.quaternion.setFromAxisAngle(fore, pose.palm * out * share);
         }
+        if (!this.bones.has(side + '手捩')) {
+            // Pas d'os de torsion : le coude et le poignet se partagent le mouvement
+            const half = new THREE.Quaternion().setFromAxisAngle(fore, (pose.palm * out) / 2);
+            this.bones.get(side + 'ひじ').quaternion.multiply(half);
+            this.bones.get(side + '手首').quaternion.copy(half);
+        }
     }
 
     /** Position d'origine du modèle, bras écartés. */
     bindPose() {
         for (const bone of this.bones.values()) bone.quaternion.identity();
-        this.skinned.position.y = 0;
-        this.skinned.rotation.y = 0;
+        this.object.position.y = 0;
+        this.object.rotation.y = 0;
     }
 
     apply(pose, { cloth = false } = {}) {
@@ -157,11 +168,23 @@ class Rig {
         }
         if (!cloth) this.hangSleeves();      // sinon la physique s'en charge
 
-        const { skinned } = this;
+        const { object } = this;
         const drop = this.legLength * (1 - Math.cos(pose.crouch));
-        skinned.position.y = (pose.height - drop) * skinned.scale.y;
-        skinned.rotation.y = pose.spin;
+        object.position.y = (pose.height * this.unit - drop) * object.scale.y;
+        object.rotation.y = pose.spin;
+    }
+}
 
+class MmdRig extends Rig {
+    constructor(skinned) {
+        skinned.updateMatrixWorld(true);
+        super({ object: skinned, bones: new Map(skinned.skeleton.bones.map((bone) => [bone.name, bone])) });
+        this.findSleeves(skinned);
+    }
+
+    apply(pose, options) {
+        super.apply(pose, options);
+        const skinned = this.object;
         for (const [key, morph] of Object.entries(EXPRESSIONS)) {
             const index = skinned.morphTargetDictionary?.[morph];
             if (index !== undefined) skinned.morphTargetInfluences[index] = pose[key];
@@ -245,20 +268,42 @@ function breathe(pose, time, weight) {
 }
 
 /**
- * Transforme un SkinnedMesh MMD en Mesh statique au repos, avec
- * userData.animator : { playing, awake, wake(), sleep(), play(), update(delta), stop() }.
- * Éveillé, le personnage respire et ses tissus bougent ; endormi, il est figé dans
- * sa dernière pose, d'où il repart au réveil suivant.
+ * Transforme un SkinnedMesh MMD en Mesh statique au repos, avec userData.animator.
  */
 export function createRestingMesh(skinned) {
     keepUsefulMorphs(skinned);
-    const rig = new Rig(skinned);
+    const rig = new MmdRig(skinned);
     rig.apply(restPose());
     const mesh = new THREE.Mesh(createBakedGeometry(skinned), skinned.material);
     bakePose(skinned, mesh.geometry);
     skinned.frustumCulled = false;
     skinned.castShadow = true;
 
+    mesh.userData.animator = createAnimator({
+        rig,
+        createCloth: () => createCloth(skinned),
+        // Remplace le modèle figé par le modèle articulé
+        show() {
+            skinned.scale.copy(mesh.scale);
+            mesh.parent.add(skinned);
+            mesh.visible = false;
+        },
+        freeze() {
+            bakePose(skinned, mesh.geometry);
+            skinned.removeFromParent();
+            mesh.visible = true;
+        }
+    });
+    return mesh;
+}
+
+/**
+ * Animateur : { playing, awake, wake(), sleep(), play(), update(delta), stop() }.
+ * Éveillé, le personnage respire et ses tissus bougent ; endormi, il est figé dans
+ * sa dernière pose, d'où il repart au réveil suivant.
+ * show() et freeze() : appelés quand il quitte l'état figé et quand il y revient.
+ */
+export function createAnimator({ rig, createCloth, show, freeze }) {
     let current = null, last = null, time = 0;   // animation en cours
     let settledAt = 0;
     let shownPose = null, previousPose = null;   // pour enchaîner deux animations
@@ -280,23 +325,20 @@ export function createRestingMesh(skinned) {
             stopCloth();
         }
     };
-    // Remplace le modèle figé par le modèle articulé
     const start = () => {
         if (running) return;
         running = true;
-        skinned.scale.copy(mesh.scale);
+        show();
         withCloth(() => {
             rig.bindPose();
-            cloth = createCloth(skinned);
+            cloth = createCloth();
             rig.apply(breathe(restPose(), idleTime, smoothstep(presence, 0, 1)), { cloth: !!cloth });
             cloth?.reset(frozenCloth);
         });
         if (!cloth) rig.apply(restPose());
-        mesh.parent.add(skinned);
-        mesh.visible = false;
     };
 
-    mesh.userData.animator = {
+    return {
         /** Nom de l'animation en cours, ou null. */
         get playing() { return current && last; },
         get awake() { return awake; },
@@ -360,12 +402,9 @@ export function createRestingMesh(skinned) {
             if (current) rig.apply(restPose(), { cloth: !!cloth });   // pas au milieu d'un geste
             current = null;
             awake = running = false;
-            bakePose(skinned, mesh.geometry);
+            freeze();
             frozenCloth = cloth?.save() ?? null;
             stopCloth();
-            skinned.removeFromParent();
-            mesh.visible = true;
         }
     };
-    return mesh;
 }

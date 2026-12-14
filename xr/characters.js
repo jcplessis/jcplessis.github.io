@@ -1,6 +1,7 @@
-// Modèles personnels, visibles uniquement sur le serveur de développement.
-// Ils vivent dans xr/local/ (exclu de git, car non redistribuables) et sont
-// décrits par xr/local/models.json :
+// Personnages de la scène : ceux du site, libres de droits (xr/characters/), et des
+// modèles personnels visibles uniquement sur le serveur de développement. Ceux-ci
+// vivent dans xr/local/ (exclu de git, car non redistribuables) et sont décrits par
+// xr/local/models.json :
 //   [{ "file": "perso/perso.pmx" },
 //    { "file": "autre.glb", "position": [2, 0, -1], "rotation": 90, "scale": 1 },
 //    { "name": "Diluc", "outfits": [{ "label": "Tenue d'origine", "file": "a.pmx" },
@@ -12,6 +13,8 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { createRestingMesh } from './character-rig.js';
 import { loadClothPhysics } from './cloth-physics.js';
 
+const PUBLIC_CHARACTERS = [{ name: 'Vita', file: 'characters/vita.vrm' }];
+const ALONE_POSITION = [0, 0, -3];       // m, sans les modèles personnels
 const FOLDER = 'local/';
 // Le serveur de développement : ce PC, ou son adresse sur le réseau privé (casque)
 const DEV_HOST = /^(localhost|127\.0\.0\.1|192\.168\.\d+\.\d+|10\.\d+\.\d+\.\d+|172\.(1[6-9]|2\d|3[01])\.\d+\.\d+)$/;
@@ -32,9 +35,8 @@ function adaptToSunlight(material) {
     if (material.map && r === g && g === b && r > 0.45) material.color.set(0xffffff);
 }
 
-async function loadModel(file) {
-    const url = FOLDER + file;
-    if (/\.pm[dx]$/i.test(file)) {
+async function loadModel(url) {
+    if (/\.pm[dx]$/i.test(url)) {
         // Chargé à la demande : inutile sur le site public
         const { MMDLoader } = await import('three/addons/loaders/MMDLoader.js');
         // Certaines textures ont un % ou un # dans leur nom de fichier
@@ -44,6 +46,11 @@ async function loadModel(file) {
         const skinned = await new MMDLoader(manager).loadAsync(url);
         [skinned.material].flat().forEach(adaptToSunlight);
         return { object: createRestingMesh(skinned), defaultScale: MMD_SCALE };
+    }
+    if (/\.vrm$/i.test(url)) {
+        const { vrmPlugin, createVrmCharacter } = await import('./vrm-character.js');
+        const loader = new GLTFLoader().register(vrmPlugin);
+        return { object: createVrmCharacter(await loader.loadAsync(url)), defaultScale: 1 };
     }
     const gltf = await new GLTFLoader().loadAsync(url);
     return { object: gltf.scene, defaultScale: 1 };
@@ -112,15 +119,22 @@ function limitCount(entries) {
     return Array.from({ length: count }, (_, i) => entries[Math.floor((i * entries.length) / count)]);
 }
 
-/** Charge les modèles locaux et appelle onCharacter(character) pour chacun. */
-export async function loadLocalModels({ prepare, onCharacter }) {
-    if (!DEV_HOST.test(location.hostname)) return;
-
+async function localEntries() {
+    if (!DEV_HOST.test(location.hostname)) return [];
     const response = await fetch(FOLDER + 'models.json', { cache: 'no-store' });
-    if (!response.ok) return;
+    if (!response.ok) return [];
+    return limitCount(await response.json()).map(({ file, scale, outfits, ...entry }) => ({
+        ...entry,
+        outfits: (outfits ?? [{ label: '', file, scale }]).map((outfit) => ({ ...outfit, file: FOLDER + outfit.file }))
+    }));
+}
 
-    const entries = limitCount(await response.json());
-    await loadClothPhysics();      // le premier personnage éveillé en a besoin
+/** Charge les personnages et appelle onCharacter(character) pour chacun. */
+export async function loadCharacters({ prepare, onCharacter }) {
+    const locals = await localEntries();
+    const entries = [...PUBLIC_CHARACTERS, ...locals];
+    if (locals.length) await loadClothPhysics();      // le premier personnage éveillé en a besoin
+    else entries[0] = { position: ALONE_POSITION, ...entries[0] };
     const places = circlePlaces(entries.filter((entry) => !entry.position).length);
     const queue = entries.map((entry) => ({
         rotation: 0,
@@ -135,7 +149,7 @@ export async function loadLocalModels({ prepare, onCharacter }) {
             try {
                 onCharacter(await createCharacter(entry, prepare));
             } catch (error) {
-                console.error(`Erreur chargement modèle local ${entry.outfits[0].file} :`, error);
+                console.error(`Erreur chargement personnage ${entry.outfits[0].file} :`, error);
             }
         }
     };

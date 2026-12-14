@@ -48,7 +48,8 @@
     {
         "imports": {
             "three": "https://unpkg.com/three@0.160.0/build/three.module.js",
-            "three/addons/": "https://unpkg.com/three@0.160.0/examples/jsm/"
+            "three/addons/": "https://unpkg.com/three@0.160.0/examples/jsm/",
+            "@pixiv/three-vrm": "https://unpkg.com/@pixiv/three-vrm@2.1.0/lib/three-vrm.module.js"
         }
     }
     </script>
@@ -56,7 +57,7 @@
         import * as THREE from 'three';
         import { VRButton } from 'three/addons/webxr/VRButton.js';
         import { createLandscape, WALK_RADIUS } from './landscape.js';
-        import { loadLocalModels } from './local-models.js';
+        import { loadCharacters } from './characters.js';
         import { createCharacterMenu } from './character-menu.js';
         import { createFpsMeter } from './fps-meter.js';
 
@@ -107,7 +108,7 @@ function init() {
 
     const refreshShadows = () => { renderer.shadowMap.needsUpdate = true; };
     menu = createCharacterMenu({ scene, camera, onChange: refreshShadows, onPlay: animateCharacter });
-    loadLocalModels({
+    loadCharacters({
         prepare: enableShadows,
         onCharacter(character) {
             scene.add(character.group);
@@ -116,7 +117,7 @@ function init() {
             menu.setMarkersVisible(interfaceVisible);
             refreshShadows();
         }
-    }).catch((error) => console.error('Erreur modèles locaux:', error));
+    }).catch((error) => console.error('Erreur personnages :', error));
 
     window.addEventListener('resize', onWindowResize);
     setupHelp();
