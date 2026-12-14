@@ -1,12 +1,17 @@
 // Personnages au format VRM, avec les mêmes animations que les modèles MMD.
 // Les os à ressort du format VRM remplacent la physique des tissus.
 import * as THREE from 'three';
-import { VRMLoaderPlugin, VRMUtils } from '@pixiv/three-vrm';
+import {
+    VRMLoaderPlugin, VRMSpringBoneCollider, VRMSpringBoneColliderShapeSphere, VRMUtils
+} from '@pixiv/three-vrm';
 import { Rig, createAnimator, restPose } from './character-rig.js';
+import { HAND_RADIUS, SWAY_REACH, hands } from './hands.js';
 
 const MMD_UNIT = 0.08;                   // m, unité des hauteurs dans les animations
 const WIND = 0.12;                       // même unité que la gravité des os à ressort
 const WIND_DIRECTION = new THREE.Vector3(0.8, 0, 0.5).normalize();   // celle de l'herbe
+const SWAY = 0.8;                        // gravité ajoutée à une jupe par m/s de la main
+const AWAY = new THREE.Vector3(0, -1000, 0);
 const BODY_RADIUS = 0.25;                // m, zone cliquable
 
 // Nom MMD, utilisé par Rig, de chaque os VRM
@@ -51,14 +56,28 @@ class VrmRig extends Rig {
     }
 }
 
+const place = new THREE.Vector3();
+
 // Même interface que Cloth, dans cloth-physics.js
 class SpringCloth {
     constructor(vrm) {
         this.vrm = vrm;
         this.time = 0;
-        this.joints = [...(vrm.springBoneManager?.joints ?? [])].map(({ settings }) => ({
-            settings, gravity: settings.gravityDir.clone().multiplyScalar(settings.gravityPower)
-        }));
+        this.colliders = hands.map(() => (
+            new VRMSpringBoneCollider(new VRMSpringBoneColliderShapeSphere({ radius: HAND_RADIUS }))));
+        const spine = vrm.humanoid.getRawBoneNode('spine');
+        this.joints = [...(vrm.springBoneManager?.joints ?? [])].map((joint) => {
+            const { settings, bone, colliderGroups } = joint;
+            // Les mains poussent les cheveux et les manches, mais font seulement
+            // onduler ce qui pend du bassin
+            let above = bone.parent;
+            while (above && above !== spine) above = above.parent;
+            if (above) joint.colliderGroups = [...colliderGroups, { colliders: this.colliders }];
+            return {
+                joint, settings, colliderGroups, hanging: !above,
+                gravity: settings.gravityDir.clone().multiplyScalar(settings.gravityPower)
+            };
+        });
     }
 
     reset() {}
@@ -66,8 +85,16 @@ class SpringCloth {
     update(delta) {
         this.time += delta;
         const gust = 0.5 + 0.35 * Math.sin(this.time * 1.6) + 0.15 * Math.sin(this.time * 3.7);
-        for (const { settings, gravity } of this.joints) {
+        this.colliders.forEach((collider, i) => {
+            collider.position.copy(hands[i].active ? hands[i].position : AWAY);
+        });
+        for (const { joint, settings, gravity, hanging } of this.joints) {
             settings.gravityDir.copy(gravity).addScaledVector(WIND_DIRECTION, WIND * gust);
+            for (const { active, position, sway } of hanging ? hands : []) {
+                if (!active) continue;
+                const distance = joint.bone.getWorldPosition(place).distanceTo(position);
+                settings.gravityDir.addScaledVector(sway, SWAY * Math.max(0, 1 - distance / SWAY_REACH));
+            }
             settings.gravityPower = settings.gravityDir.length();
             settings.gravityDir.normalize();
         }
@@ -77,7 +104,8 @@ class SpringCloth {
     save() { return null; }
 
     dispose() {
-        for (const { settings, gravity } of this.joints) {
+        for (const { joint, settings, gravity, colliderGroups } of this.joints) {
+            joint.colliderGroups = colliderGroups;
             settings.gravityPower = gravity.length();
             settings.gravityDir.copy(gravity).normalize();
         }

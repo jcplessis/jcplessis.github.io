@@ -77,7 +77,7 @@
         <summary>Aide</summary>
         <div>Remarque : WebXR exige HTTPS (ou localhost). Si la page ne propose pas ENTER VR, vérifiez l'accès via HTTPS et que votre navigateur prend en charge WebXR.</div>
         <div>Sur PC : ZQSD ou flèches pour se déplacer, Espace pour monter, Ctrl gauche pour descendre, clic puis souris pour regarder, Échap pour libérer la souris. Clic sur un personnage pour l'animer au hasard, clic molette pour choisir l'animation. Clic droit sur un personnage marqué d'un cintre pour changer son costume. P pour ajouter ou retirer des personnages. H pour masquer l'interface.</div>
-        <div>En VR : stick gauche pour se déplacer, stick droit pour tourner. Gâchette droite sur un personnage pour l'animer au hasard, gâchette gauche pour ses costumes, bouton latéral pour choisir l'animation. Bouton X ou A pour ajouter ou retirer des personnages.</div>
+        <div>En VR : stick gauche pour se déplacer, stick droit pour tourner. Gâchette droite sur un personnage pour l'animer au hasard, gâchette gauche pour ses costumes, bouton latéral pour choisir l'animation. Bouton X ou A pour ajouter ou retirer des personnages. Les cheveux et les vêtements réagissent à vos mains.</div>
         <div id="debug" style="max-height: 600px; overflow: auto;"></div>
     </details>
     <details id="picker" hidden>
@@ -99,6 +99,7 @@
         import { createRoster } from './characters.js';
         import { createCharacterMenu } from './character-menu.js';
         import { setupCharacterPicker } from './character-picker.js';
+        import { setupHands } from './hands.js';
         import { createFpsMeter } from './fps-meter.js';
 
         const debugEl = document.getElementById('debug');
@@ -115,7 +116,7 @@
                 .catch(err => log(`isSessionSupported error : ${err}`));
         }
 
-        let renderer, scene, camera, cameraRig, updateLandscape, updateFps, menu;
+        let renderer, scene, camera, cameraRig, updateLandscape, updateFps, updateHands, menu;
         let roster = null;       // les personnages, s'il y a un choix à faire
         const playerPosition = new THREE.Vector3();
         let clock = new THREE.Clock();
@@ -146,6 +147,7 @@ function init() {
 
     updateLandscape = createLandscape(scene);
     updateFps = createFpsMeter(camera, renderer);
+    updateHands = setupHands(renderer, cameraRig);
 
     const refreshShadows = () => { renderer.shadowMap.needsUpdate = true; };
     menu = createCharacterMenu({ scene, camera, onChange: refreshShadows, onPlay: animateCharacter });
@@ -515,6 +517,7 @@ function handleKeyboard(delta) {
                 else handleKeyboard(delta);
                 camera.getWorldPosition(playerPosition);
                 updateLandscape(clock.elapsedTime, playerPosition);
+                updateHands(delta);
                 updateFocus(delta);
                 updateAnimations(delta);
                 menu.update(renderer.xr.isPresenting
