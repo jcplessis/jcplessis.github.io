@@ -17,13 +17,29 @@
             font-size: 14px;
             max-width: 300px;
         }
+        #crosshair {
+            display: none;
+            position: absolute;
+            top: 50%;
+            left: 50%;
+            width: 6px;
+            height: 6px;
+            margin: -4px 0 0 -4px;
+            border: 1px solid black;
+            border-radius: 50%;
+            background: white;
+            pointer-events: none;
+        }
+        body.pointer-locked #crosshair { display: block; }
+        body.clean-view #info, body.clean-view #VRButton, body.clean-view #crosshair { display: none !important; }
     </style>
 </head>
 <body>
+    <div id="crosshair"></div>
     <div id="info">
         <div><strong>WebXR — Scène 3D</strong></div>
         <div>Remarque : WebXR exige HTTPS (ou localhost). Si la page ne propose pas ENTER VR, vérifiez l'accès via HTTPS et que votre navigateur prend en charge WebXR.</div>
-        <div>Sur PC : ZQSD ou flèches pour se déplacer, Espace pour monter, Ctrl gauche pour descendre, clic puis souris pour regarder, Échap pour libérer la souris.</div>
+        <div>Sur PC : ZQSD ou flèches pour se déplacer, Espace pour monter, Ctrl gauche pour descendre, clic puis souris pour regarder, Échap pour libérer la souris. Clic droit sur un personnage marqué d'un cintre pour changer son costume. H pour masquer l'interface.</div>
         <div id="debug" style="max-height: 600px; overflow: auto;"></div>
     <script type="importmap">
     {
@@ -38,6 +54,7 @@
         import { VRButton } from 'three/addons/webxr/VRButton.js';
         import { createLandscape, WALK_RADIUS } from './landscape.js';
         import { loadLocalModels } from './local-models.js';
+        import { createCostumePicker } from './costume-picker.js';
 
         const debugEl = document.getElementById('debug');
         const log = (msg) => {
@@ -53,7 +70,7 @@
                 .catch(err => log(`isSessionSupported error : ${err}`));
         }
 
-        let renderer, scene, camera, cameraRig, updateLandscape;
+        let renderer, scene, camera, cameraRig, updateLandscape, costumes;
         const playerPosition = new THREE.Vector3();
         let clock = new THREE.Clock();
 
@@ -83,14 +100,21 @@ function init() {
 
     updateLandscape = createLandscape(scene);
 
-    loadLocalModels((model) => {
-        enableShadows(model);
-        scene.add(model);
-        renderer.shadowMap.needsUpdate = true;
+    const refreshShadows = () => { renderer.shadowMap.needsUpdate = true; };
+    costumes = createCostumePicker({ scene, camera, onChange: refreshShadows });
+    loadLocalModels({
+        prepare: enableShadows,
+        onCharacter(character) {
+            scene.add(character.group);
+            costumes.add(character);
+            costumes.setMarkersVisible(interfaceVisible);
+            refreshShadows();
+        }
     }).catch((error) => console.error('Erreur modèles locaux:', error));
 
     window.addEventListener('resize', onWindowResize);
     setupDesktopControls();
+    setupControllers();
 }
 
 
@@ -169,6 +193,11 @@ const EYE_HEIGHT = 1.6;                     // m
 const MIN_EYE_HEIGHT = 0.12;                // à ras du sol, pour les contre-plongées
 const MAX_ALTITUDE = 60;
 const pressedKeys = new Set();
+const SCREEN_CENTER = new THREE.Vector2();
+const mouse = new THREE.Vector2();
+const pointer = new THREE.Raycaster();
+const controllers = new Map();              // 'left' / 'right' → manette
+let interfaceVisible = true;
 
 function resetDesktopView() {
     camera.fov = 70;
@@ -186,12 +215,27 @@ function setupDesktopControls() {
     window.addEventListener('keyup', (e) => pressedKeys.delete(e.code));
     window.addEventListener('blur', () => pressedKeys.clear());
 
+    window.addEventListener('keydown', (e) => {
+        if (e.code !== 'KeyH' || e.repeat || e.ctrlKey || e.metaKey || e.altKey) return;
+        interfaceVisible = !interfaceVisible;
+        document.body.classList.toggle('clean-view', !interfaceVisible);
+        costumes.setMarkersVisible(interfaceVisible);
+    });
+
     const canvas = renderer.domElement;
-    canvas.addEventListener('mousedown', async () => {
+    canvas.addEventListener('contextmenu', (e) => e.preventDefault());
+    document.addEventListener('pointerlockchange', () => {
+        document.body.classList.toggle('pointer-locked', document.pointerLockElement === canvas);
+    });
+    canvas.addEventListener('mousedown', async (e) => {
+        trackMouse(e);
+        if (e.button === 2) costumes.menu(mouseRay());
+        if (e.button !== 0 || costumes.select(mouseRay())) return;
         // Si la capture est refusée, on peut toujours regarder en glissant
         try { await canvas.requestPointerLock(); } catch { /* glisser */ }
     });
     canvas.addEventListener('mousemove', (e) => {
+        trackMouse(e);
         if (renderer.xr.isPresenting) return;
         if (document.pointerLockElement !== canvas && !(e.buttons & 1)) return;
         camera.rotation.y -= e.movementX * MOUSE_SENSITIVITY;
@@ -206,6 +250,44 @@ function setupDesktopControls() {
         resetDesktopView();
         onWindowResize();
     });
+}
+
+function trackMouse(e) {
+    mouse.set((e.clientX / window.innerWidth) * 2 - 1, 1 - (e.clientY / window.innerHeight) * 2);
+}
+
+// Souris capturée : on vise avec le centre de l'écran, sinon avec le curseur
+function mouseRay() {
+    const locked = document.pointerLockElement === renderer.domElement;
+    pointer.setFromCamera(locked ? SCREEN_CENTER : mouse, camera);
+    return pointer.ray.clone();
+}
+
+// Manettes : gâchette gauche = menu des costumes, gâchette droite = valider
+function setupControllers() {
+    const line = new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(), new THREE.Vector3(0, 0, -1)]);
+    for (let i = 0; i < 2; i++) {
+        const controller = renderer.xr.getController(i);
+        const beam = new THREE.Line(line, new THREE.LineBasicMaterial({ color: 0xffd166, transparent: true, opacity: 0.6 }));
+        beam.scale.z = 4;
+        controller.add(beam);
+        controller.addEventListener('connected', (e) => { controllers.set(e.data.handedness, controller); });
+        controller.addEventListener('disconnected', () => {
+            for (const [hand, c] of controllers) if (c === controller) controllers.delete(hand);
+        });
+        controller.addEventListener('selectstart', () => {
+            if (controllers.get('left') === controller) costumes.menu(controllerRay(controller));
+            else costumes.select(controllerRay(controller));
+        });
+        cameraRig.add(controller);
+    }
+}
+
+function controllerRay(controller) {
+    controller.updateWorldMatrix(true, false);
+    return new THREE.Ray(
+        new THREE.Vector3().setFromMatrixPosition(controller.matrixWorld),
+        new THREE.Vector3(0, 0, -1).transformDirection(controller.matrixWorld));
 }
 
 function handleKeyboard(delta) {
@@ -237,6 +319,9 @@ function handleKeyboard(delta) {
                 else handleKeyboard(delta);
                 camera.getWorldPosition(playerPosition);
                 updateLandscape(clock.elapsedTime, playerPosition);
+                costumes.update(renderer.xr.isPresenting
+                    ? [...controllers.values()].map(controllerRay)
+                    : [mouseRay()]);
                 renderer.render(scene, camera);
             });
         }

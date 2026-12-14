@@ -1,7 +1,10 @@
 // Modèles personnels, visibles uniquement sur le serveur de développement.
 // Ils vivent dans xr/local/ (exclu de git, car non redistribuables) et sont
 // décrits par xr/local/models.json :
-//   [{ "file": "perso/perso.pmx" }, { "file": "autre.glb", "position": [2, 0, -1], "rotation": 90, "scale": 1 }]
+//   [{ "file": "perso/perso.pmx" },
+//    { "file": "autre.glb", "position": [2, 0, -1], "rotation": 90, "scale": 1 },
+//    { "name": "Diluc", "outfits": [{ "label": "Tenue d'origine", "file": "a.pmx" },
+//                                   { "label": "Costume", "file": "b.pmx", "scale": 0.08 }] }]
 // Sans position, le modèle prend place dans les cercles autour du centre.
 // rotation est en degrés.
 import * as THREE from 'three';
@@ -70,8 +73,36 @@ function circlePlaces(count) {
     return places;
 }
 
-/** Charge les modèles locaux et appelle onModel(object) pour chacun. */
-export async function loadLocalModels(onModel) {
+// Un personnage : un groupe fixe dans la scène, dont on peut changer la tenue
+async function createCharacter({ name = '', outfits, position, rotation }, prepare) {
+    const meshes = [];
+    const load = async (i) => {
+        if (meshes[i]) return meshes[i];
+        const { object, defaultScale } = await loadModel(outfits[i].file);
+        object.scale.setScalar(outfits[i].scale ?? defaultScale);
+        prepare(object);
+        return (meshes[i] = object);
+    };
+    const group = new THREE.Group();
+    group.position.fromArray(position);
+    group.rotation.y = THREE.MathUtils.degToRad(rotation);
+
+    const character = {
+        name, outfits, group, current: 0, mesh: await load(0),
+        async wear(i) {
+            const mesh = await load(i);
+            group.remove(character.mesh);
+            group.add(mesh);
+            character.mesh = mesh;
+            character.current = i;
+        }
+    };
+    group.add(character.mesh);
+    return character;
+}
+
+/** Charge les modèles locaux et appelle onCharacter(character) pour chacun. */
+export async function loadLocalModels({ prepare, onCharacter }) {
     if (!['localhost', '127.0.0.1'].includes(location.hostname)) return;
 
     const response = await fetch(FOLDER + 'models.json', { cache: 'no-store' });
@@ -79,19 +110,20 @@ export async function loadLocalModels(onModel) {
 
     const entries = await response.json();
     const places = circlePlaces(entries.filter((entry) => !entry.position).length);
-    const queue = entries.map((entry) => ({ rotation: 0, ...(entry.position ? {} : places.shift()), ...entry }));
+    const queue = entries.map((entry) => ({
+        rotation: 0,
+        outfits: [{ label: '', file: entry.file, scale: entry.scale }],
+        ...(entry.position ? {} : places.shift()),
+        ...entry
+    }));
 
     const worker = async () => {
         while (queue.length) {
-            const { file, position, rotation, scale } = queue.shift();
+            const entry = queue.shift();
             try {
-                const { object, defaultScale } = await loadModel(file);
-                object.position.fromArray(position);
-                object.rotation.y = THREE.MathUtils.degToRad(rotation);
-                object.scale.setScalar(scale ?? defaultScale);
-                onModel(object);
+                onCharacter(await createCharacter(entry, prepare));
             } catch (error) {
-                console.error(`Erreur chargement modèle local ${file} :`, error);
+                console.error(`Erreur chargement modèle local ${entry.outfits[0].file} :`, error);
             }
         }
     };
