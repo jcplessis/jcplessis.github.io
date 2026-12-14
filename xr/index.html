@@ -23,6 +23,7 @@
     <div id="info">
         <div><strong>WebXR — Scène 3D</strong></div>
         <div>Remarque : WebXR exige HTTPS (ou localhost). Si la page ne propose pas ENTER VR, vérifiez l'accès via HTTPS et que votre navigateur prend en charge WebXR.</div>
+        <div>Sur PC : ZQSD ou flèches pour se déplacer, clic puis souris pour regarder, Échap pour libérer la souris.</div>
         <div id="debug" style="max-height: 600px; overflow: auto;"></div>
     <script type="importmap">
     {
@@ -55,14 +56,12 @@
         let renderer, scene, camera, cameraRig, mixer, character, updateLandscape;
         const playerPosition = new THREE.Vector3();
         let clock = new THREE.Clock();
-        init();
-        animate();
 
 function init() {
     scene = new THREE.Scene();
 
     camera = new THREE.PerspectiveCamera(70, window.innerWidth / window.innerHeight, 0.1, 2500);
-    camera.position.set(0, 1.6, 3);
+    resetDesktopView();
 
     // Ajout d'un groupe pour déplacer la caméra
     cameraRig = new THREE.Group();
@@ -125,6 +124,7 @@ function init() {
     );
 
     window.addEventListener('resize', onWindowResize);
+    setupDesktopControls();
 }
 
 
@@ -187,6 +187,61 @@ function turn(x) {
     cameraRig.rotation.y += angle;
 }
 
+// Contrôles PC. event.code désigne la position physique de la touche :
+// KeyW/KeyA/KeyS/KeyD = ZQSD sur un clavier AZERTY, WASD sur un QWERTY.
+const KEY_AXES = {
+    KeyW: [0, -1], ArrowUp: [0, -1],
+    KeyS: [0, 1], ArrowDown: [0, 1],
+    KeyA: [-1, 0], ArrowLeft: [-1, 0],
+    KeyD: [1, 0], ArrowRight: [1, 0]
+};
+const MOUSE_SENSITIVITY = 0.0022;           // radians par pixel
+const MAX_PITCH = THREE.MathUtils.degToRad(85);
+const pressedKeys = new Set();
+
+function resetDesktopView() {
+    camera.fov = 70;
+    camera.position.set(0, 1.6, 3);
+    camera.rotation.set(0, 0, 0, 'YXZ');
+}
+
+function setupDesktopControls() {
+    window.addEventListener('keydown', (e) => {
+        if (e.code in KEY_AXES && !e.ctrlKey && !e.metaKey && !e.altKey) pressedKeys.add(e.code);
+    });
+    window.addEventListener('keyup', (e) => pressedKeys.delete(e.code));
+    window.addEventListener('blur', () => pressedKeys.clear());
+
+    const canvas = renderer.domElement;
+    canvas.addEventListener('mousedown', async () => {
+        // Si la capture est refusée, on peut toujours regarder en glissant
+        try { await canvas.requestPointerLock(); } catch { /* glisser */ }
+    });
+    canvas.addEventListener('mousemove', (e) => {
+        if (renderer.xr.isPresenting) return;
+        if (document.pointerLockElement !== canvas && !(e.buttons & 1)) return;
+        camera.rotation.y -= e.movementX * MOUSE_SENSITIVITY;
+        camera.rotation.x = THREE.MathUtils.clamp(
+            camera.rotation.x - e.movementY * MOUSE_SENSITIVITY, -MAX_PITCH, MAX_PITCH);
+    });
+
+    // Le casque pilote la caméra en VR : on rétablit la vue PC à la sortie
+    renderer.xr.addEventListener('sessionend', () => {
+        resetDesktopView();
+        onWindowResize();
+    });
+}
+
+function handleKeyboard(delta) {
+    let x = 0, y = 0;
+    for (const code of pressedKeys) {
+        x += KEY_AXES[code][0];
+        y += KEY_AXES[code][1];
+    }
+    const length = Math.hypot(x, y);
+    if (length > 0) move(x / length, y / length, delta);
+}
+
         function onWindowResize() {
             camera.aspect = window.innerWidth / window.innerHeight;
             camera.updateProjectionMatrix();
@@ -197,15 +252,16 @@ function turn(x) {
             renderer.setAnimationLoop(() => {
                 const delta = clock.getDelta();
                 if (mixer) mixer.update(delta);
-                if (cameraRig) handleControllers(delta);
+                if (renderer.xr.isPresenting) handleControllers(delta);
+                else handleKeyboard(delta);
                 camera.getWorldPosition(playerPosition);
                 updateLandscape(clock.elapsedTime, playerPosition);
                 renderer.render(scene, camera);
             });
         }
 
-       
-
+        init();
+        animate();
     </script>
 </body>
 </html>
