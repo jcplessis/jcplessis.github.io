@@ -6,6 +6,7 @@
 // rotation est en degrés.
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { toRelaxedMesh } from './relaxed-pose.js';
 
 const FOLDER = 'local/';
 const MMD_SCALE = 0.08;      // 1 unité MMD ≈ 8 cm
@@ -14,6 +15,15 @@ const RING_GAP = 2.5;        // distance entre deux cercles
 const SPACING = 1.35;        // distance minimale entre deux voisins
 const PARALLEL_LOADS = 4;
 const EMISSIVE = 0.25;
+
+// Réglages MMD prévus pour un autre éclairage que notre plein soleil
+function adaptToSunlight(material) {
+    // L'auto-éclairage délave les couleurs
+    material.emissive.multiplyScalar(EMISSIVE);
+    // Certains modèles grisent leurs textures pour compenser cet auto-éclairage
+    const { r, g, b } = material.color;
+    if (material.map && r === g && g === b && r > 0.45) material.color.set(0xffffff);
+}
 
 async function loadModel(file) {
     const url = FOLDER + file;
@@ -25,15 +35,10 @@ async function loadModel(file) {
         manager.setURLModifier((u) => (
             u.startsWith(FOLDER) ? u.replace(/%/g, '%25').replace(/#/g, '%23') : u));
         const skinned = await new MMDLoader(manager).loadAsync(url);
-        // Ces matériaux s'éclairent eux-mêmes : atténué, sinon délavé en plein soleil
-        for (const material of [skinned.material].flat()) material.emissive.multiplyScalar(EMISSIVE);
+        [skinned.material].flat().forEach(adaptToSunlight);
         // Pas d'animation pour l'instant : un Mesh simple évite de recalculer
         // des centaines d'os et d'expressions par personnage à chaque image
-        const geometry = skinned.geometry;
-        geometry.morphAttributes = {};
-        geometry.deleteAttribute('skinIndex');
-        geometry.deleteAttribute('skinWeight');
-        return { object: new THREE.Mesh(geometry, skinned.material), defaultScale: MMD_SCALE };
+        return { object: toRelaxedMesh(skinned), defaultScale: MMD_SCALE };
     }
     const gltf = await new GLTFLoader().loadAsync(url);
     return { object: gltf.scene, defaultScale: 1 };
