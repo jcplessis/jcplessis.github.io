@@ -39,7 +39,7 @@
     <div id="info">
         <div><strong>WebXR — Scène 3D</strong></div>
         <div>Remarque : WebXR exige HTTPS (ou localhost). Si la page ne propose pas ENTER VR, vérifiez l'accès via HTTPS et que votre navigateur prend en charge WebXR.</div>
-        <div>Sur PC : ZQSD ou flèches pour se déplacer, Espace pour monter, Ctrl gauche pour descendre, clic puis souris pour regarder, Échap pour libérer la souris. Clic sur un personnage pour l'animer ; le plus proche devant vous s'anime tout seul. Clic droit sur un personnage marqué d'un cintre pour changer son costume. H pour masquer l'interface.</div>
+        <div>Sur PC : ZQSD ou flèches pour se déplacer, Espace pour monter, Ctrl gauche pour descendre, clic puis souris pour regarder, Échap pour libérer la souris. Clic sur un personnage pour l'animer ; celui que vous regardez s'anime tout seul. Clic droit sur un personnage marqué d'un cintre pour changer son costume. H pour masquer l'interface.</div>
         <div id="debug" style="max-height: 600px; overflow: auto;"></div>
     <script type="importmap">
     {
@@ -204,13 +204,14 @@ let dragDistance = 0;
 const activeAnimators = new Set();
 const characters = [];
 const FOCUS_INTERVAL = 0.2;                 // s entre deux choix du personnage éveillé
-const FOCUS_MARGIN = 0.5;                   // m, évite d'hésiter entre deux voisins
+const FOCUS_MARGIN = THREE.MathUtils.degToRad(2);   // évite d'hésiter entre deux voisins
+const BODY_HEIGHT = 1.5, BODY_RADIUS = 0.25;        // m, silhouette visée par le regard
 const FOCUS_HEIGHT = 0.8, FOCUS_RADIUS = 0.6;   // m, zone à voir d'un personnage
 const frustum = new THREE.Frustum();
 const viewProjection = new THREE.Matrix4();
 const focusZone = new THREE.Sphere(new THREE.Vector3(), FOCUS_RADIUS);
-const toCharacter = new THREE.Vector3();
-const viewDirection = new THREE.Vector3();
+const gaze = new THREE.Ray();
+const feet = new THREE.Vector3(), head = new THREE.Vector3(), closest = new THREE.Vector3();
 let focused = null;
 let sinceFocus = 0;
 let sinceShadows = 0;
@@ -295,21 +296,28 @@ function animateCharacter(character) {
     if (animator?.play({ physics: !renderer.xr.isPresenting })) activeAnimators.add(animator);
 }
 
-// Le personnage le plus proche parmi ceux du champ de vision. À distance voisine,
-// celui que l'on regarde passe devant ceux du bord de l'écran.
-function nearestVisible() {
+// Le personnage le plus centré dans le champ de vision. Si le regard en traverse
+// plusieurs, le plus proche l'emporte : il cache les autres.
+function mostCentered() {
     viewProjection.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
     frustum.setFromProjectionMatrix(viewProjection);
-    camera.getWorldDirection(viewDirection);
-    let best = null, bestDistance = Infinity;
+    gaze.origin.copy(playerPosition);
+    camera.getWorldDirection(gaze.direction);
+    let best = null, bestAngle = Infinity, bestDistance = Infinity;
     for (const character of characters) {
-        focusZone.center.copy(character.group.position);
-        focusZone.center.y += FOCUS_HEIGHT;
+        feet.copy(character.group.position);
+        focusZone.center.copy(feet).y += FOCUS_HEIGHT;
         if (!frustum.intersectsSphere(focusZone)) continue;
-        toCharacter.subVectors(focusZone.center, playerPosition);
-        const facing = Math.max(0.3, Math.cos(toCharacter.angleTo(viewDirection)));
-        const distance = toCharacter.length() / facing - (character === focused ? FOCUS_MARGIN : 0);
-        if (distance < bestDistance) [best, bestDistance] = [character, distance];
+        head.copy(feet).y += BODY_HEIGHT;
+        gaze.distanceSqToSegment(feet, head, undefined, closest);
+        closest.sub(gaze.origin);
+        const distance = closest.length();
+        // Écart entre le regard et le bord de la silhouette, nul s'il la traverse
+        const angle = Math.max(0, closest.angleTo(gaze.direction) - Math.atan(BODY_RADIUS / distance)
+            - (character === focused ? FOCUS_MARGIN : 0));
+        if (angle < bestAngle || (angle === bestAngle && distance < bestDistance)) {
+            [best, bestAngle, bestDistance] = [character, angle, distance];
+        }
     }
     return best;
 }
@@ -319,7 +327,7 @@ function updateFocus(delta) {
     sinceFocus += delta;
     if (sinceFocus < FOCUS_INTERVAL) return;
     sinceFocus = 0;
-    const next = renderer.xr.isPresenting ? null : nearestVisible();
+    const next = renderer.xr.isPresenting ? null : mostCentered();
     if (next !== focused) focused?.mesh.userData.animator?.sleep();
     focused = next;
     const animator = focused?.mesh.userData.animator;    // change avec le costume
