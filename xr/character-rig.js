@@ -281,18 +281,16 @@ export function createRestingMesh(skinned) {
         }
     };
     // Remplace le modèle figé par le modèle articulé
-    const start = (physics) => {
+    const start = () => {
         if (running) return;
         running = true;
         skinned.scale.copy(mesh.scale);
-        if (physics) {
-            withCloth(() => {
-                rig.bindPose();
-                cloth = createCloth(skinned);
-                rig.apply(breathe(restPose(), idleTime, smoothstep(presence, 0, 1)), { cloth: !!cloth });
-                cloth?.reset(frozenCloth);
-            });
-        }
+        withCloth(() => {
+            rig.bindPose();
+            cloth = createCloth(skinned);
+            rig.apply(breathe(restPose(), idleTime, smoothstep(presence, 0, 1)), { cloth: !!cloth });
+            cloth?.reset(frozenCloth);
+        });
         if (!cloth) rig.apply(restPose());
         mesh.parent.add(skinned);
         mesh.visible = false;
@@ -305,7 +303,7 @@ export function createRestingMesh(skinned) {
         /** Réveille le personnage, avec la physique de ses tissus. */
         wake() {
             awake = true;
-            start(true);
+            start();
         },
         /** Le laisse se figer, une fois son animation terminée. */
         sleep() {
@@ -315,7 +313,7 @@ export function createRestingMesh(skinned) {
          * Lance une animation : celle demandée, quitte à enchaîner sur celle en
          * cours, ou une au hasard s'il n'y en a pas déjà une.
          */
-        play({ name, physics = true } = {}) {
+        play({ name } = {}) {
             if (current && !name) return false;
             previousPose = current ? shownPose : null;
             const choices = Object.keys(ANIMATIONS).filter((key) => key !== last);
@@ -323,7 +321,7 @@ export function createRestingMesh(skinned) {
             current = ANIMATIONS[last];
             time = 0;
             settledAt = current.duration + SETTLE_TIME;
-            start(physics);
+            start();
             return true;
         },
         /** Renvoie false une fois le personnage figé. */

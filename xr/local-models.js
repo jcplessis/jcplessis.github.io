@@ -13,6 +13,9 @@ import { createRestingMesh } from './character-rig.js';
 import { loadClothPhysics } from './cloth-physics.js';
 
 const FOLDER = 'local/';
+// Le serveur de développement : ce PC, ou son adresse sur le réseau privé (casque)
+const DEV_HOST = /^(localhost|127\.0\.0\.1|192\.168\.\d+\.\d+|10\.\d+\.\d+\.\d+|172\.(1[6-9]|2\d|3[01])\.\d+\.\d+)$/;
+const HEADSET_LIMIT = 15;    // la mémoire d'un casque autonome ne suffit pas pour tous
 const MMD_SCALE = 0.08;      // 1 unité MMD ≈ 8 cm
 const FIRST_RADIUS = 6;      // rayon du premier cercle (m)
 const RING_GAP = 2.5;        // distance entre deux cercles
@@ -101,14 +104,22 @@ async function createCharacter({ name = '', outfits, position, rotation }, prepa
     return character;
 }
 
+// ?personnages=30 dans l'adresse règle le nombre ; ils sont pris dans toute la liste
+function limitCount(entries) {
+    const asked = parseInt(new URLSearchParams(location.search).get('personnages'), 10);
+    const fallback = /OculusBrowser|Quest/i.test(navigator.userAgent) ? HEADSET_LIMIT : entries.length;
+    const count = Math.min(entries.length, asked > 0 ? asked : fallback);
+    return Array.from({ length: count }, (_, i) => entries[Math.floor((i * entries.length) / count)]);
+}
+
 /** Charge les modèles locaux et appelle onCharacter(character) pour chacun. */
 export async function loadLocalModels({ prepare, onCharacter }) {
-    if (!['localhost', '127.0.0.1'].includes(location.hostname)) return;
+    if (!DEV_HOST.test(location.hostname)) return;
 
     const response = await fetch(FOLDER + 'models.json', { cache: 'no-store' });
     if (!response.ok) return;
 
-    const entries = await response.json();
+    const entries = limitCount(await response.json());
     await loadClothPhysics();      // le premier personnage éveillé en a besoin
     const places = circlePlaces(entries.filter((entry) => !entry.position).length);
     const queue = entries.map((entry) => ({
