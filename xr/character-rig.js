@@ -3,11 +3,12 @@
 // géométrie (gratuit à l'affichage). Son squelette ne sert que pendant une animation.
 import * as THREE from 'three';
 import { ANIMATIONS } from './character-animations.js';
-import { createCloth } from './cloth-physics.js';
+import { createCloth, inModelSpace } from './cloth-physics.js';
 
 const { degToRad, smoothstep } = THREE.MathUtils;
 const BLEND_TIME = 0.4;                  // s, entrée et sortie d'une animation
-const CLOTH_BLEND = 0.6;                 // s, entrée et sortie de la physique des tissus
+const CLOTH_BLEND = 0.6;                 // s, entrée de la physique des tissus au premier réveil
+const SETTLE_TIME = 1.2;                 // s, pour que les tissus retombent après une animation
 const DOWN = new THREE.Vector3(0, -1, 0);
 const SLEEVE_DROP = 0.85;                // 0 : manches raides, 1 : tombent à la verticale
 const FINGERS = ['人指', '中指', '薬指', '小指'];
@@ -179,12 +180,26 @@ function keepUsefulMorphs(skinned) {
     skinned.morphTargetInfluences = names.map(() => 0);
 }
 
-// Copie de la géométrie où le squelette est appliqué une fois pour toutes
-function bakeGeometry({ geometry, skeleton }) {
-    skeleton.update();
+// Géométrie statique, à remplir avec bakePose
+function createBakedGeometry({ geometry }) {
+    const baked = new THREE.BufferGeometry();
+    baked.setAttribute('position', geometry.attributes.position.clone());
+    baked.setAttribute('normal', geometry.attributes.normal.clone());
+    baked.setAttribute('uv', geometry.attributes.uv);
+    baked.setIndex(geometry.index);
+    baked.groups = geometry.groups;
+    return baked;
+}
+
+// Fige la pose actuelle du squelette dans la géométrie statique
+function bakePose(skinned, baked) {
+    const { geometry, skeleton } = skinned;
+    inModelSpace(skinned, () => skeleton.update());
     const m = skeleton.boneMatrices;
-    const position = geometry.attributes.position.array.slice();
-    const normal = geometry.attributes.normal.array.slice();
+    const position = baked.attributes.position.array;
+    const normal = baked.attributes.normal.array;
+    position.set(geometry.attributes.position.array);
+    normal.set(geometry.attributes.normal.array);
     const index = geometry.attributes.skinIndex.array;
     const weight = geometry.attributes.skinWeight.array;
     const b = new Float32Array(12);
@@ -212,13 +227,9 @@ function bakeGeometry({ geometry, skeleton }) {
         for (let r = 0; r < 3; r++) normal[v + r] /= length;
     }
 
-    const baked = new THREE.BufferGeometry();
-    baked.setAttribute('position', new THREE.BufferAttribute(position, 3));
-    baked.setAttribute('normal', new THREE.BufferAttribute(normal, 3));
-    baked.setAttribute('uv', geometry.attributes.uv);
-    baked.setIndex(geometry.index);
-    baked.groups = geometry.groups;
-    return baked;
+    baked.attributes.position.needsUpdate = true;
+    baked.attributes.normal.needsUpdate = true;
+    baked.boundingBox = baked.boundingSphere = null;     // recalculés au besoin
 }
 
 // Au repos mais vivant : respiration et léger balancement
@@ -236,21 +247,24 @@ function breathe(pose, time, weight) {
 /**
  * Transforme un SkinnedMesh MMD en Mesh statique au repos, avec
  * userData.animator : { playing, awake, wake(), sleep(), play(), update(delta), stop() }.
- * Éveillé, le personnage respire et ses tissus bougent ; endormi, il est figé.
+ * Éveillé, le personnage respire et ses tissus bougent ; endormi, il est figé dans
+ * sa dernière pose, d'où il repart au réveil suivant.
  */
 export function createRestingMesh(skinned) {
     keepUsefulMorphs(skinned);
     const rig = new Rig(skinned);
     rig.apply(restPose());
-    skinned.updateMatrixWorld(true);
-    const mesh = new THREE.Mesh(bakeGeometry(skinned), skinned.material);
+    const mesh = new THREE.Mesh(createBakedGeometry(skinned), skinned.material);
+    bakePose(skinned, mesh.geometry);
     skinned.frustumCulled = false;
     skinned.castShadow = true;
 
     let current = null, last = null, time = 0;   // animation en cours
+    let settledAt = 0;
     let awake = false, idleTime = 0;
-    let presence = 0;                            // 0 : pose figée, 1 : vivant
+    let presence = 0;                            // monte de 0 à 1 au premier réveil
     let running = false, cloth = null;
+    let frozenCloth = null;                      // état des tissus au dernier endormissement
 
     const stopCloth = () => {
         cloth?.dispose();
@@ -269,14 +283,13 @@ export function createRestingMesh(skinned) {
     const start = (physics) => {
         if (running) return;
         running = true;
-        presence = idleTime = 0;
         skinned.scale.copy(mesh.scale);
         if (physics) {
             withCloth(() => {
                 rig.bindPose();
                 cloth = createCloth(skinned);
-                rig.apply(restPose(), { cloth: !!cloth });
-                cloth?.reset();
+                rig.apply(breathe(restPose(), idleTime, smoothstep(presence, 0, 1)), { cloth: !!cloth });
+                cloth?.reset(frozenCloth);
             });
         }
         if (!cloth) rig.apply(restPose());
@@ -303,6 +316,7 @@ export function createRestingMesh(skinned) {
             last = name ?? choices[Math.floor(Math.random() * choices.length)];
             current = ANIMATIONS[last];
             time = 0;
+            settledAt = current.duration + SETTLE_TIME;
             start(physics);
             return true;
         },
@@ -313,12 +327,11 @@ export function createRestingMesh(skinned) {
             idleTime += delta;
             if (current && time >= current.duration) current = null;
 
-            const change = delta / CLOTH_BLEND;
-            presence = THREE.MathUtils.clamp(presence + (current || awake ? change : -change), 0, 1);
-            if (!presence && !current && !awake) {
+            if (!current && !awake && time >= settledAt) {
                 this.stop();
                 return false;
             }
+            presence = Math.min(1, presence + delta / CLOTH_BLEND);
             const alive = smoothstep(presence, 0, 1);
             let pose = breathe(restPose(), idleTime, alive);
             if (current) {
@@ -328,12 +341,17 @@ export function createRestingMesh(skinned) {
                 pose.spin = target.spin;     // un tour complet ne doit pas se défaire
             }
             rig.apply(pose, { cloth: !!cloth });
-            if (cloth) withCloth(() => cloth.update(delta, alive));
+            if (cloth) withCloth(() => cloth.update(delta, frozenCloth ? 1 : alive));
             return true;
         },
+        /** Fige le personnage tel qu'il est. */
         stop() {
+            if (!running) return;
+            if (current) rig.apply(restPose(), { cloth: !!cloth });   // pas au milieu d'un geste
             current = null;
             awake = running = false;
+            bakePose(skinned, mesh.geometry);
+            frozenCloth = cloth?.save() ?? null;
             stopCloth();
             skinned.removeFromParent();
             mesh.visible = true;

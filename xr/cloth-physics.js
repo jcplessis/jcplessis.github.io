@@ -91,6 +91,23 @@ const rotation = new THREE.Quaternion();
 const scale = new THREE.Vector3();
 const wind = new THREE.Vector3();
 
+// Les réglages MMD valent pour un modèle à l'échelle 1, hors de la scène
+export function inModelSpace(skinned, action) {
+    const { parent } = skinned;
+    const size = skinned.scale.x, height = skinned.position.y;
+    skinned.parent = null;
+    skinned.scale.setScalar(1);
+    skinned.position.y = height / size;
+    skinned.updateMatrixWorld(true);
+    try {
+        action();
+    } finally {
+        skinned.parent = parent;
+        skinned.scale.setScalar(size);
+        skinned.position.y = height;
+    }
+}
+
 class Cloth {
     /** Le squelette doit être dans sa position d'origine, bras écartés. */
     constructor(skinned) {
@@ -117,27 +134,26 @@ class Cloth {
         });
     }
 
-    // Les réglages MMD valent pour un modèle à l'échelle 1, hors de la scène
-    inModelSpace(action) {
-        const { skinned } = this;
-        const { parent } = skinned;
-        const size = skinned.scale.x, height = skinned.position.y;
-        skinned.parent = null;
-        skinned.scale.setScalar(1);
-        skinned.position.y = height / size;
-        skinned.updateMatrixWorld(true);
-        try {
-            action();
-        } finally {
-            skinned.parent = parent;
-            skinned.scale.setScalar(size);
-            skinned.position.y = height;
-        }
+    /**
+     * Place les pièces sur le corps, une fois le personnage dans sa pose de départ.
+     * state : état rendu par save(), pour reprendre là où le tissu s'était figé.
+     */
+    reset(state) {
+        state?.forEach(({ position, quaternion }, i) => {
+            const piece = this.pieces[i];
+            piece.position.copy(position);
+            piece.quaternion.copy(quaternion);
+            piece.bone.position.copy(position);
+            piece.bone.quaternion.copy(quaternion);
+        });
+        inModelSpace(this.skinned, () => this.physics.reset());
     }
 
-    /** Place les pièces sur le corps, une fois le personnage dans sa pose de départ. */
-    reset() {
-        this.inModelSpace(() => this.physics.reset());
+    /** État visible du tissu. */
+    save() {
+        return this.pieces.map(({ bone }) => ({
+            position: bone.position.clone(), quaternion: bone.quaternion.clone()
+        }));
     }
 
     /** Avance la physique. weight : 0 = tissu au repos, 1 = tissu simulé. */
@@ -146,7 +162,7 @@ class Cloth {
         const gust = 0.5 + 0.35 * Math.sin(this.time * 1.6) + 0.15 * Math.sin(this.time * 3.7);
         this.skinned.parent.getWorldQuaternion(rotation).invert();
         this.physics.setWind(wind.copy(WIND_DIRECTION).applyQuaternion(rotation).multiplyScalar(WIND * gust));
-        this.inModelSpace(() => {
+        inModelSpace(this.skinned, () => {
             if (delta > STALL) this.physics.reset();
             this.physics.update(Math.min(delta, STALL));
             this.readBones(MAX_TURN * delta);
