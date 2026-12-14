@@ -5,12 +5,16 @@ import {
     VRMLoaderPlugin, VRMSpringBoneCollider, VRMSpringBoneColliderShapeSphere, VRMUtils
 } from '@pixiv/three-vrm';
 import { Rig, createAnimator, restPose } from './character-rig.js';
+import { MAX_EYE_TURN } from './gaze.js';
 import { HAND_RADIUS, SWAY_REACH, hands } from './hands.js';
 
 const MMD_UNIT = 0.08;                   // m, unité des hauteurs dans les animations
 const WIND = 0.12;                       // même unité que la gravité des os à ressort
 const WIND_DIRECTION = new THREE.Vector3(0.8, 0, 0.5).normalize();   // celle de l'herbe
 const SWAY = 0.8;                        // gravité ajoutée à une jupe par m/s de la main
+const GREET = 0.5;                       // force du sourire adressé au joueur
+const EYE_GAIN = 90 / MAX_EYE_TURN;      // 90 : angle donnant le regard extrême prévu par l'auteur
+const HALF_TURN = new THREE.Quaternion(0, 1, 0, 0);
 const AWAY = new THREE.Vector3(0, -1000, 0);
 const BODY_RADIUS = 0.25;                // m, zone cliquable
 
@@ -46,6 +50,20 @@ class VrmRig extends Rig {
         this.flip = vrm.meta.metaVersion === '0' ? -1 : 1;
     }
 
+    face() {
+        const node = (name) => this.vrm.humanoid.getNormalizedBoneNode(name);
+        const rotation = (node('chest') ?? node('spine')).getWorldQuaternion(new THREE.Quaternion());
+        if (this.flip < 0) rotation.multiply(HALF_TURN);
+        return { position: (node('leftEye') ?? node('head')).getWorldPosition(new THREE.Vector3()), rotation };
+    }
+
+    poseEyes(turn, down) {
+        const { lookAt } = this.vrm;
+        if (!lookAt) return;
+        lookAt.yaw = turn * EYE_GAIN;
+        lookAt.pitch = down * EYE_GAIN;
+    }
+
     apply(pose, options) {
         super.apply(pose, options);
         for (const { quaternion: { x, y, z, w }, userData } of this.bones.values()) {
@@ -53,6 +71,7 @@ class VrmRig extends Rig {
         }
         this.vrm.expressionManager?.setValue('happy', pose.smile);
         this.vrm.expressionManager?.setValue('aa', pose.mouth);
+        this.vrm.expressionManager?.setValue('relaxed', GREET * this.gaze.smile * (1 - pose.smile));
     }
 }
 

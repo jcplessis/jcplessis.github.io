@@ -5,6 +5,7 @@
 import * as THREE from 'three';
 import { ANIMATIONS } from './character-animations.js';
 import { createCloth, inModelSpace } from './cloth-physics.js';
+import { Gaze } from './gaze.js';
 
 const { degToRad, smoothstep } = THREE.MathUtils;
 const BLEND_TIME = 0.4;                  // s, entrée et sortie d'une animation
@@ -14,7 +15,13 @@ const DOWN = new THREE.Vector3(0, -1, 0);
 const SLEEVE_DROP = 0.85;                // 0 : manches raides, 1 : tombent à la verticale
 const FINGERS = ['人指', '中指', '薬指', '小指'];
 const JOINTS = ['１', '２', '３'];
-const EXPRESSIONS = { smile: '笑い', mouth: 'あ' };
+// Expressions MMD, par ordre de préférence. smile : yeux plissés ; lips et brows :
+// bouche et sourcils du sourire adressé au joueur, les yeux ouverts.
+const EXPRESSIONS = { smile: ['笑い'], mouth: ['あ'], lips: ['にやり', '口角上げ'], brows: ['にこり'] };
+const SMILING = { smile: 0.2, lips: 1, brows: 0.6 };
+const NECK_SHARE = 0.4;                  // part du cou quand la tête suit le joueur
+const EYE_RADIUS = 0.35;                 // unités MMD, de l'iris au centre de l'œil
+const EYE_GAIN = 0.4;                    // les iris, très grands, sortiraient de l'œil
 
 // Directions des bras : [vers l'extérieur, vers le haut, vers l'avant].
 // Angles en radians, longueurs en unités MMD (8 cm).
@@ -48,6 +55,7 @@ export class Rig {
         this.object = object;
         this.bones = bones;
         this.unit = unit;
+        this.gaze = new Gaze();
         const at = (name) => {
             const bone = this.bones.get(name);
             return bone && new THREE.Vector3().setFromMatrixPosition(bone.matrixWorld);
@@ -139,6 +147,32 @@ export class Rig {
         }
     }
 
+    /** Fait suivre du regard un point de la scène, à partir de la pose en cours. */
+    follow(target, pose, delta) {
+        const { position, rotation } = this.face();
+        const direction = target.clone().sub(position).applyQuaternion(rotation.invert());
+        this.gaze.follow(direction, pose.nod, delta);
+    }
+
+    /** Position des yeux et orientation du buste, dans la scène. */
+    face() {
+        const chest = this.bones.get('上半身2') ?? this.bones.get('上半身') ?? this.object;
+        return {
+            position: (this.bones.get('左目') ?? this.bones.get('頭') ?? this.object).getWorldPosition(new THREE.Vector3()),
+            rotation: chest.getWorldQuaternion(new THREE.Quaternion())
+        };
+    }
+
+    // S'ajoute au mouvement de tête de l'animation
+    poseGaze({ turn, down, eyeTurn, eyeDown }) {
+        for (const [name, share] of [['首', NECK_SHARE], ['頭', 1 - NECK_SHARE]]) {
+            this.bones.get(name)?.quaternion.multiply(aim(turn * share, down * share));
+        }
+        this.poseEyes(eyeTurn, eyeDown);
+    }
+
+    poseEyes() {}
+
     /** Position d'origine du modèle, bras écartés. */
     bindPose() {
         for (const bone of this.bones.values()) bone.quaternion.identity();
@@ -166,6 +200,7 @@ export class Rig {
                 this.turn(side + '足首' + suffix, -pose.crouch, 0, 0);
             }
         }
+        this.poseGaze(this.gaze);
         if (!cloth) this.hangSleeves();      // sinon la physique s'en charge
 
         const { object } = this;
@@ -175,32 +210,79 @@ export class Rig {
     }
 }
 
+const aim = (turn, down) => new THREE.Quaternion().setFromEuler(new THREE.Euler(down, turn, 0, 'YXZ'));
+
+// L'os d'un œil est placé différemment d'un modèle à l'autre. On fait donc tourner
+// l'iris autour d'un centre calculé derrière lui, dans l'axe de sa surface.
+function findEye({ geometry, skeleton }, name) {
+    const bone = skeleton.bones.find((candidate) => candidate.name === name);
+    if (!bone) return null;
+    const own = new Set();
+    bone.traverse((child) => own.add(skeleton.bones.indexOf(child)));
+    const { position, skinIndex, skinWeight } = geometry.attributes;
+    const isIris = (v) => {
+        let weight = 0;
+        for (let k = v * 4; k < v * 4 + 4; k++) if (own.has(skinIndex.array[k])) weight += skinWeight.array[k];
+        return weight > 0.5;
+    };
+    const index = geometry.index.array;
+    const centre = new THREE.Vector3(), normal = new THREE.Vector3(), part = new THREE.Vector3();
+    const triangle = new THREE.Triangle();
+    let total = 0;
+    for (let i = 0; i < index.length; i += 3) {
+        if (!isIris(index[i]) || !isIris(index[i + 1]) || !isIris(index[i + 2])) continue;
+        triangle.setFromAttributeAndIndices(position, index[i], index[i + 1], index[i + 2]);
+        const area = triangle.getArea();
+        if (!area) continue;
+        total += area;
+        centre.addScaledVector(triangle.getMidpoint(part), area);
+        normal.addScaledVector(triangle.getNormal(part), area);
+    }
+    if (!total) return null;
+    const pivot = centre.divideScalar(total).addScaledVector(normal.normalize(), -EYE_RADIUS);
+    return { bone, rest: bone.position.clone(), pivot: pivot.sub(new THREE.Vector3().setFromMatrixPosition(bone.matrixWorld)) };
+}
+
 class MmdRig extends Rig {
     constructor(skinned) {
         skinned.updateMatrixWorld(true);
         super({ object: skinned, bones: new Map(skinned.skeleton.bones.map((bone) => [bone.name, bone])) });
         this.findSleeves(skinned);
+        this.eyes = ['左目', '右目'].map((name) => findEye(skinned, name)).filter(Boolean);
+    }
+
+    poseEyes(turn, down) {
+        const rotation = aim(turn * EYE_GAIN, down * EYE_GAIN);
+        for (const { bone, rest, pivot } of this.eyes) {
+            bone.quaternion.copy(rotation);
+            bone.position.copy(pivot).applyQuaternion(rotation).negate().add(pivot).add(rest);
+        }
+    }
+
+    bindPose() {
+        super.bindPose();
+        for (const { bone, rest } of this.eyes) bone.position.copy(rest);
     }
 
     apply(pose, options) {
         super.apply(pose, options);
         const skinned = this.object;
-        for (const [key, morph] of Object.entries(EXPRESSIONS)) {
-            const index = skinned.morphTargetDictionary?.[morph];
-            if (index !== undefined) skinned.morphTargetInfluences[index] = pose[key];
+        for (const [key, index] of Object.entries(skinned.morphTargetDictionary)) {
+            skinned.morphTargetInfluences[index] = Math.max(pose[key] ?? 0, (SMILING[key] ?? 0) * this.gaze.smile);
         }
     }
 }
 
 // Chaque expression pèse plusieurs centaines de Ko : on ne garde que les utiles
 function keepUsefulMorphs(skinned) {
-    const { geometry } = skinned;
+    const { geometry, morphTargetDictionary: found = {} } = skinned;
     const all = geometry.morphAttributes.position ?? [];
-    const names = Object.values(EXPRESSIONS).filter((name) => all[skinned.morphTargetDictionary?.[name]]);
-    const kept = names.map((name) => all[skinned.morphTargetDictionary[name]]);
-    geometry.morphAttributes = kept.length ? { position: kept } : {};
-    skinned.morphTargetDictionary = Object.fromEntries(names.map((name, i) => [name, i]));
-    skinned.morphTargetInfluences = names.map(() => 0);
+    const kept = Object.entries(EXPRESSIONS)
+        .map(([key, names]) => [key, all[found[names.find((name) => all[found[name]])]]])
+        .filter(([, morph]) => morph);
+    geometry.morphAttributes = kept.length ? { position: kept.map(([, morph]) => morph) } : {};
+    skinned.morphTargetDictionary = Object.fromEntries(kept.map(([key], i) => [key, i]));
+    skinned.morphTargetInfluences = kept.map(() => 0);
 }
 
 // Géométrie statique, à remplir avec bakePose
@@ -223,6 +305,12 @@ function bakePose(skinned, baked) {
     const normal = baked.attributes.normal.array;
     position.set(geometry.attributes.position.array);
     normal.set(geometry.attributes.normal.array);
+    const neutral = geometry.attributes.position.array;
+    skinned.morphTargetInfluences.forEach((influence, i) => {
+        if (!influence) return;
+        const morph = geometry.morphAttributes.position[i].array;
+        for (let v = 0; v < position.length; v++) position[v] += influence * (morph[v] - neutral[v]);
+    });
     const index = geometry.attributes.skinIndex.array;
     const weight = geometry.attributes.skinWeight.array;
     const b = new Float32Array(12);
@@ -299,8 +387,8 @@ export function createRestingMesh(skinned) {
 }
 
 /**
- * Animateur : { playing, awake, wake(), sleep(), play(), update(delta), stop() }.
- * Éveillé, le personnage respire et ses tissus bougent ; endormi, il est figé dans
+ * Animateur : { playing, awake, wake(), sleep(), play(), update(delta, player), stop() }.
+ * Éveillé, le personnage respire, regarde le joueur et ses tissus bougent ; endormi, il est figé dans
  * sa dernière pose, d'où il repart au réveil suivant.
  * show() et freeze() : appelés quand il quitte l'état figé et quand il y revient.
  */
@@ -367,8 +455,8 @@ export function createAnimator({ rig, createCloth, show, freeze }) {
             start();
             return true;
         },
-        /** Renvoie false une fois le personnage figé. */
-        update(delta) {
+        /** player : position du joueur. Renvoie false une fois le personnage figé. */
+        update(delta, player) {
             if (!running) return false;
             time += delta;
             idleTime += delta;
@@ -393,6 +481,7 @@ export function createAnimator({ rig, createCloth, show, freeze }) {
                 pose = blend({ ...previousPose, spin }, pose, smoothstep(time, 0, BLEND_TIME));
             }
             shownPose = pose;
+            rig.follow(player, pose, delta);
             rig.apply(pose, { cloth: !!cloth });
             if (cloth) withCloth(() => cloth.update(delta, frozenCloth ? 1 : alive));
             return true;

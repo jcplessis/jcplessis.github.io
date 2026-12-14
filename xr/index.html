@@ -443,7 +443,7 @@ function updateAnimations(delta) {
     if (!activeAnimators.size) return;
     const wasPlaying = [...activeAnimators].some((animator) => animator.playing);
     for (const animator of activeAnimators) {
-        if (!animator.update(delta)) activeAnimators.delete(animator);
+        if (!animator.update(delta, playerPosition)) activeAnimators.delete(animator);
     }
     if (!wasPlaying) return;     // respirer ne change presque rien aux ombres
     // Recalculer toutes les ombres coûte cher : 20 fois par seconde suffisent
