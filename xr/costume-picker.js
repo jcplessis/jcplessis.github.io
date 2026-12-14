@@ -136,6 +136,7 @@ export function createCostumePicker({ scene, camera, onChange }) {
         return row >= 0 && row < open.character.outfits.length ? row : -1;
     }
 
+    /** Personnage visé (par son corps ou son repère), ou null. */
     function characterAt(ray) {
         raycaster.ray.copy(ray);
         raycaster.camera = camera;       // requis pour viser les repères (sprites)
@@ -195,5 +196,5 @@ export function createCostumePicker({ scene, camera, onChange }) {
         if (!visible) close();
     }
 
-    return { add, select, menu, update, setMarkersVisible };
+    return { add, characterAt, select, menu, update, setMarkersVisible };
 }

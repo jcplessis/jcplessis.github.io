@@ -1,0 +1,266 @@
+// Pose et animation des modèles MMD, livrés bras écartés.
+// Au repos, un personnage est un Mesh statique dont la pose est figée dans la
+// géométrie (gratuit à l'affichage). Son squelette ne sert que pendant une animation.
+import * as THREE from 'three';
+import { ANIMATIONS } from './character-animations.js';
+
+const { degToRad, smoothstep } = THREE.MathUtils;
+const BLEND_TIME = 0.4;                  // s, entrée et sortie d'une animation
+const DOWN = new THREE.Vector3(0, -1, 0);
+const SLEEVE_DROP = 0.85;                // 0 : manches raides, 1 : tombent à la verticale
+const FINGERS = ['人指', '中指', '薬指', '小指'];
+const JOINTS = ['１', '２', '３'];
+const EXPRESSIONS = { smile: '笑い', mouth: 'あ' };
+
+// Directions des bras : [vers l'extérieur, vers le haut, vers l'avant].
+// Angles en radians, longueurs en unités MMD (8 cm).
+const arm = () => ({
+    upper: [Math.tan(degToRad(20)), -1, 0],
+    fore: [Math.tan(degToRad(9)), -1, Math.tan(degToRad(14))],
+    palm: 0
+});
+export const restPose = () => ({
+    height: 0, spin: 0, crouch: 0,
+    lean: 0, tilt: 0, twist: 0,          // buste : avant, côté, torsion
+    nod: 0, headTilt: 0, headTurn: 0,
+    curl: degToRad(13),                  // doigts, par phalange
+    left: arm(), right: arm(),
+    smile: 0, mouth: 0
+});
+
+function blend(from, to, weight) {
+    if (typeof from === 'number') return from + (to - from) * weight;
+    if (Array.isArray(from)) return from.map((value, i) => blend(value, to[i], weight));
+    return Object.fromEntries(Object.keys(from).map((key) => [key, blend(from[key], to[key], weight)]));
+}
+
+// Au repos, les os MMD sont alignés sur les axes du modèle (il regarde vers +Z)
+class Rig {
+    constructor(skinned) {
+        this.skinned = skinned;
+        this.bones = new Map(skinned.skeleton.bones.map((bone) => [bone.name, bone]));
+        skinned.updateMatrixWorld(true);
+        const at = (name) => {
+            const bone = this.bones.get(name);
+            return bone && new THREE.Vector3().setFromMatrixPosition(bone.matrixWorld);
+        };
+        this.arms = {};
+        for (const [key, side] of [['left', '左'], ['right', '右']]) {
+            const shoulder = at(side + '腕'), elbow = at(side + 'ひじ'), wrist = at(side + '手首');
+            if (!shoulder || !elbow || !wrist) continue;
+            const upper = elbow.clone().sub(shoulder).normalize();
+            this.arms[key] = { side, upper, fore: wrist.sub(elbow).normalize(), out: Math.sign(upper.x) };
+        }
+        const hip = at('左足'), ankle = at('左足首');
+        this.legLength = hip && ankle ? hip.y - ankle.y : 0;
+        this.findSleeves();
+    }
+
+    // Manches : tissus (os soumis à la physique MMD) attachés directement au bras
+    findSleeves() {
+        const armBones = new Set();
+        for (const { side } of Object.values(this.arms)) {
+            for (const [name, bone] of this.bones) {
+                if (name.startsWith(side) && /腕|ひじ|手捩|手首/.test(name)) armBones.add(bone);
+            }
+        }
+        const { bones } = this.skinned.skeleton;
+        const bodies = this.skinned.geometry.userData.MMD?.rigidBodies ?? [];
+        const cloth = new Set(bodies.filter(({ type }) => type > 0).map(({ boneIndex }) => bones[boneIndex]));
+        this.sleeves = [...cloth]
+            .filter((bone) => bone && !armBones.has(bone) && armBones.has(bone.parent))
+            .map((bone) => ({ bone, direction: this.chainDirection(bone), rest: null }))
+            .filter(({ direction }) => direction);
+    }
+
+    // De l'attache du tissu vers son bout, au repos (null pour un os isolé)
+    chainDirection(root) {
+        const start = new THREE.Vector3().setFromMatrixPosition(root.matrixWorld);
+        const farthest = new THREE.Vector3();
+        root.traverse((bone) => {
+            const offset = new THREE.Vector3().setFromMatrixPosition(bone.matrixWorld).sub(start);
+            if (offset.lengthSq() > farthest.lengthSq()) farthest.copy(offset);
+        });
+        return farthest.lengthSq() > 0 ? farthest.normalize() : null;
+    }
+
+    // Orientation d'un os par rapport au modèle
+    orientation(bone) {
+        const total = new THREE.Quaternion();
+        for (let b = bone; b?.isBone; b = b.parent) total.premultiply(b.quaternion);
+        return total;
+    }
+
+    // Plus le bras s'éloigne de sa pose de repos, plus le tissu tombe à la verticale
+    hangSleeves() {
+        for (const sleeve of this.sleeves) {
+            const parent = this.orientation(sleeve.bone.parent);
+            sleeve.rest ??= parent.clone();      // premier appel : pose de repos
+            const drop = SLEEVE_DROP * smoothstep(parent.angleTo(sleeve.rest), 0, degToRad(70));
+            const now = sleeve.direction.clone().applyQuaternion(parent);
+            const fall = new THREE.Quaternion().slerp(
+                new THREE.Quaternion().setFromUnitVectors(now, DOWN), drop);
+            // Rotation exprimée dans le repère du bras
+            sleeve.bone.quaternion.copy(parent).invert().multiply(fall).multiply(parent);
+        }
+    }
+
+    turn(name, x, y, z) {
+        this.bones.get(name)?.rotation.set(x, y, z);
+    }
+
+    poseArm({ side, upper, fore, out }, pose) {
+        const direction = ([o, u, f]) => new THREE.Vector3(o * out, u, f).normalize();
+        const upperTurn = new THREE.Quaternion().setFromUnitVectors(upper, direction(pose.upper));
+        this.bones.get(side + '腕').quaternion.copy(upperTurn);
+
+        const bend = new THREE.Quaternion().setFromUnitVectors(
+            fore.clone().applyQuaternion(upperTurn), direction(pose.fore));
+        // Rotation exprimée dans le repère du bras déjà tourné
+        this.bones.get(side + 'ひじ').quaternion.copy(upperTurn).invert().multiply(bend).multiply(upperTurn);
+
+        // Torsion de l'avant-bras, répartie sur ses os intermédiaires
+        for (const [bone, share] of [['手捩', 1], ['手捩1', 0.25], ['手捩2', 0.5], ['手捩3', 0.75]]) {
+            this.bones.get(side + bone)?.quaternion.setFromAxisAngle(fore, pose.palm * out * share);
+        }
+    }
+
+    apply(pose) {
+        for (const [key, data] of Object.entries(this.arms)) {
+            this.poseArm(data, pose[key]);
+            for (const finger of FINGERS) {
+                for (const joint of JOINTS) this.turn(data.side + finger + joint, 0, 0, -data.out * pose.curl);
+            }
+        }
+        // Le buste a deux os principaux, qui se partagent le mouvement
+        for (const bone of ['上半身', '上半身2']) this.turn(bone, pose.lean / 2, pose.twist / 2, pose.tilt / 2);
+        this.turn('首', pose.nod / 3, pose.headTurn / 3, pose.headTilt / 3);
+        this.turn('頭', pose.nod / 1.5, pose.headTurn / 1.5, pose.headTilt / 1.5);
+
+        // Genoux fléchis, pieds à plat. Les os « D » portent la peau des jambes.
+        for (const side of ['左', '右']) {
+            for (const suffix of ['', 'D']) {
+                this.turn(side + '足' + suffix, -pose.crouch, 0, 0);
+                this.turn(side + 'ひざ' + suffix, 2 * pose.crouch, 0, 0);
+                this.turn(side + '足首' + suffix, -pose.crouch, 0, 0);
+            }
+        }
+        this.hangSleeves();
+
+        const { skinned } = this;
+        const drop = this.legLength * (1 - Math.cos(pose.crouch));
+        skinned.position.y = (pose.height - drop) * skinned.scale.y;
+        skinned.rotation.y = pose.spin;
+
+        for (const [key, morph] of Object.entries(EXPRESSIONS)) {
+            const index = skinned.morphTargetDictionary?.[morph];
+            if (index !== undefined) skinned.morphTargetInfluences[index] = pose[key];
+        }
+    }
+}
+
+// Chaque expression pèse plusieurs centaines de Ko : on ne garde que les utiles
+function keepUsefulMorphs(skinned) {
+    const { geometry } = skinned;
+    const all = geometry.morphAttributes.position ?? [];
+    const names = Object.values(EXPRESSIONS).filter((name) => all[skinned.morphTargetDictionary?.[name]]);
+    const kept = names.map((name) => all[skinned.morphTargetDictionary[name]]);
+    geometry.morphAttributes = kept.length ? { position: kept } : {};
+    skinned.morphTargetDictionary = Object.fromEntries(names.map((name, i) => [name, i]));
+    skinned.morphTargetInfluences = names.map(() => 0);
+}
+
+// Copie de la géométrie où le squelette est appliqué une fois pour toutes
+function bakeGeometry({ geometry, skeleton }) {
+    skeleton.update();
+    const m = skeleton.boneMatrices;
+    const position = geometry.attributes.position.array.slice();
+    const normal = geometry.attributes.normal.array.slice();
+    const index = geometry.attributes.skinIndex.array;
+    const weight = geometry.attributes.skinWeight.array;
+    const b = new Float32Array(12);
+
+    for (let v = 0, w = 0; v < position.length; v += 3, w += 4) {
+        b.fill(0);
+        let total = 0;
+        for (let k = 0; k < 4; k++) {
+            const influence = weight[w + k];
+            if (!influence) continue;
+            total += influence;
+            const o = index[w + k] * 16;
+            for (let c = 0; c < 4; c++) {
+                for (let r = 0; r < 3; r++) b[c * 3 + r] += influence * m[o + c * 4 + r];
+            }
+        }
+        if (!total) continue;
+        const x = position[v], y = position[v + 1], z = position[v + 2];
+        const nx = normal[v], ny = normal[v + 1], nz = normal[v + 2];
+        for (let r = 0; r < 3; r++) {
+            position[v + r] = (b[r] * x + b[3 + r] * y + b[6 + r] * z + b[9 + r]) / total;
+            normal[v + r] = b[r] * nx + b[3 + r] * ny + b[6 + r] * nz;
+        }
+        const length = Math.hypot(normal[v], normal[v + 1], normal[v + 2]) || 1;
+        for (let r = 0; r < 3; r++) normal[v + r] /= length;
+    }
+
+    const baked = new THREE.BufferGeometry();
+    baked.setAttribute('position', new THREE.BufferAttribute(position, 3));
+    baked.setAttribute('normal', new THREE.BufferAttribute(normal, 3));
+    baked.setAttribute('uv', geometry.attributes.uv);
+    baked.setIndex(geometry.index);
+    baked.groups = geometry.groups;
+    return baked;
+}
+
+/**
+ * Transforme un SkinnedMesh MMD en Mesh statique au repos, avec
+ * userData.animator : { play(), update(delta), stop() }.
+ */
+export function createRestingMesh(skinned) {
+    keepUsefulMorphs(skinned);
+    const rig = new Rig(skinned);
+    rig.apply(restPose());
+    skinned.updateMatrixWorld(true);
+    const mesh = new THREE.Mesh(bakeGeometry(skinned), skinned.material);
+    skinned.frustumCulled = false;
+    skinned.castShadow = true;
+
+    let current = null, last = null, time = 0;
+    mesh.userData.animator = {
+        /** Lance une animation (au hasard par défaut), sauf s'il y en a déjà une. */
+        play(name) {
+            if (current) return false;
+            const choices = Object.keys(ANIMATIONS).filter((key) => key !== last);
+            last = name ?? choices[Math.floor(Math.random() * choices.length)];
+            current = ANIMATIONS[last];
+            time = 0;
+            skinned.scale.copy(mesh.scale);
+            rig.apply(restPose());
+            mesh.parent.add(skinned);
+            mesh.visible = false;
+            return true;
+        },
+        /** Renvoie false une fois l'animation terminée. */
+        update(delta) {
+            if (!current) return false;
+            time += delta;
+            if (time >= current.duration) {
+                this.stop();
+                return false;
+            }
+            const target = restPose();
+            current.pose(time, target);
+            const weight = smoothstep(Math.min(time, current.duration - time), 0, BLEND_TIME);
+            const pose = blend(restPose(), target, weight);
+            pose.spin = target.spin;     // un tour complet ne doit pas se défaire
+            rig.apply(pose);
+            return true;
+        },
+        stop() {
+            current = null;
+            skinned.removeFromParent();
+            mesh.visible = true;
+        }
+    };
+    return mesh;
+}

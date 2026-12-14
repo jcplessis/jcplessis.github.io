@@ -9,7 +9,7 @@
 // rotation est en degrés.
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
-import { toRelaxedMesh } from './relaxed-pose.js';
+import { createRestingMesh } from './character-rig.js';
 
 const FOLDER = 'local/';
 const MMD_SCALE = 0.08;      // 1 unité MMD ≈ 8 cm
@@ -39,9 +39,7 @@ async function loadModel(file) {
             u.startsWith(FOLDER) ? u.replace(/%/g, '%25').replace(/#/g, '%23') : u));
         const skinned = await new MMDLoader(manager).loadAsync(url);
         [skinned.material].flat().forEach(adaptToSunlight);
-        // Pas d'animation pour l'instant : un Mesh simple évite de recalculer
-        // des centaines d'os et d'expressions par personnage à chaque image
-        return { object: toRelaxedMesh(skinned), defaultScale: MMD_SCALE };
+        return { object: createRestingMesh(skinned), defaultScale: MMD_SCALE };
     }
     const gltf = await new GLTFLoader().loadAsync(url);
     return { object: gltf.scene, defaultScale: 1 };
@@ -91,6 +89,7 @@ async function createCharacter({ name = '', outfits, position, rotation }, prepa
         name, outfits, group, current: 0, mesh: await load(0),
         async wear(i) {
             const mesh = await load(i);
+            character.mesh.userData.animator?.stop();
             group.remove(character.mesh);
             group.add(mesh);
             character.mesh = mesh;
