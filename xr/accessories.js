@@ -1,7 +1,7 @@
-// Accessoires de tête d'un personnage : chapeau, coiffe, lunettes, boucles d'oreilles...
-// Un modèle est d'un seul tenant : on y retrouve chaque accessoire par ses triangles, qui
-// ne touchent ni le visage ni les cheveux et ne suivent que la tête. Les vêtements, eux,
-// n'en font pas partie.
+// Accessoires d'un personnage, retrouvés par leurs triangles car un modèle est d'un seul
+// tenant. Sur la tête : tout ce qui ne suit qu'elle et n'est ni visage ni cheveux. Ailleurs :
+// ce qui se porte par-dessus la tenue (cape, écharpe, ailes, sac, bijoux, Vision), reconnu
+// au nom de sa matière. Les vêtements eux-mêmes n'en font pas partie.
 import * as THREE from 'three';
 
 const HEAD = /^(頭|head|.*_head)$/i;
@@ -9,9 +9,12 @@ const HEAD_WEIGHT = 0.95;                // part minimale de l'accessoire suivan
 const GAP = 0.01;                        // m, pièces plus proches que cela : un seul accessoire
 // Noms des matières dans les modèles MMD (chinois ou japonais)
 const ORNAMENT = /[饰飾冠镜鏡簪绳繩罩盔坠墜环環钉釘]|帽(?![发髮])|面具/;
+const OVER_OUTFIT = /神之眼|披[风風肩]|肩披|斗篷|[围圍领領]巾|围脖|包|翼|[背肩挂]饰|肩甲|手[环環镯链]|腕|戒指|项链|耳[坠墜饰環环钉]|[徽勋]章|金属链|枪|弩|手里剑|鼓|壶|瓶|灯|书|相机|麦克风|猫/;
+const SKIRT = /裙/;
 const FACE_OR_HAIR = /[目眼睫眉瞳口舌齿齒牙颜顏面脸臉照髮发髪肌肤耳角影鼻星辫]|二重|表情|[<>●]|face|eye|hair|skin|body|mouth|brow/i;
 
 // Certains modèles ont des pièces cachées, d'opacité nulle
+const isOverOutfit = ({ name, opacity }) => opacity > 0 && OVER_OUTFIT.test(name) && !SKIRT.test(name);
 const isOrnament = ({ name, opacity }) => opacity > 0 && (ORNAMENT.test(name) || !FACE_OR_HAIR.test(name));
 
 // Ensembles disjoints
@@ -33,14 +36,23 @@ function headBones({ bones }) {
  * Liste des accessoires d'un SkinnedMesh : { offsets }, positions de leurs triangles
  * dans l'index de la géométrie. unit : taille en m d'une unité du modèle.
  */
-export function findAccessories({ geometry, skeleton, material }, unit) {
+export function findAccessories(skinned, unit) {
+    const onHead = findPieces(skinned, unit, isOrnament, true);
+    const taken = new Set(onHead.flatMap(({ offsets }) => offsets));
+    const others = findPieces(skinned, unit, isOverOutfit, false, taken);
+    return [...onHead, ...others];
+}
+
+// headOnly : ne garder que les pièces qui suivent la tête. taken : triangles déjà pris
+function findPieces({ geometry, skeleton, material }, unit, accepts, headOnly, taken = new Set()) {
     const { position, skinIndex, skinWeight } = geometry.attributes;
     const index = geometry.index.array;
     const materials = [material].flat();
     const groups = geometry.groups.length ? geometry.groups : [{ start: 0, count: index.length, materialIndex: 0 }];
     const triangles = groups
-        .filter(({ materialIndex }) => isOrnament(materials[materialIndex]))
-        .flatMap(({ start, count }) => Array.from({ length: count / 3 }, (_, i) => start + i * 3));
+        .filter(({ materialIndex }) => accepts(materials[materialIndex]))
+        .flatMap(({ start, count }) => Array.from({ length: count / 3 }, (_, i) => start + i * 3))
+        .filter((t) => !taken.has(t));
     const vertices = [...new Set(triangles.flatMap((t) => [index[t], index[t + 1], index[t + 2]]))];
     const point = new THREE.Vector3();
 
@@ -58,7 +70,7 @@ export function findAccessories({ geometry, skeleton, material }, unit) {
     }
 
     // Ne garde que ce qui suit la tête
-    const onHead = headBones(skeleton);
+    const isOnHead = headBones(skeleton);
     const weights = new Map();
     for (const v of vertices) {
         const sum = weights.get(find(v)) ?? { head: 0, total: 0 };
@@ -66,10 +78,11 @@ export function findAccessories({ geometry, skeleton, material }, unit) {
         for (let k = 0; k < 4; k++) {
             const weight = skinWeight.getComponent(v, k);
             sum.total += weight;
-            if (onHead[skinIndex.getComponent(v, k)]) sum.head += weight;
+            if (isOnHead[skinIndex.getComponent(v, k)]) sum.head += weight;
         }
     }
     const isKept = (v) => {
+        if (!headOnly) return true;
         const { head, total } = weights.get(find(v));
         return head > HEAD_WEIGHT * total;
     };

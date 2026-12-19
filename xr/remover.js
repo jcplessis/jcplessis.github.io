@@ -1,4 +1,4 @@
-// Mode suppression : on vise un accessoire de tête ou un arbre, qui s'allume, et on le
+// Mode suppression : on vise un accessoire ou un arbre, qui s'allume, et on le
 // retire. Rien n'est effacé des fichiers : tout revient en rechargeant la page ou le costume.
 import * as THREE from 'three';
 import { findAccessories } from './accessories.js';

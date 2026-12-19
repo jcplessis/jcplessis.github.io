@@ -52,8 +52,9 @@ function markerMaterial() {
  * onPlay(character, name) : une animation a été choisie.
  * onPose(character, name) : une pose fixe a été choisie, ou le repos (null).
  * onRemoveMode() : le mode suppression est demandé. onExit() : quitter la VR.
+ * onRefresh() : recharger la page.
  */
-export function createCharacterMenu({ scene, camera, onChange, onPlay, onPose, onRemoveMode, onExit }) {
+export function createCharacterMenu({ scene, camera, onChange, onPlay, onPose, onRemoveMode, onExit, onRefresh }) {
     const characters = [];
     const markers = markerMaterial();
     const raycaster = new THREE.Raycaster();
@@ -156,7 +157,9 @@ export function createCharacterMenu({ scene, camera, onChange, onPlay, onPose, o
             { label: '◀  Précédents', run: () => turn(-1) },
             { label: 'Suivants  ▶', run: () => turn(1) },
             { label: '10 au hasard', run: roster.shuffle },
-            { label: 'Tout retirer', run: roster.clear }
+            { label: 'Tout retirer', run: roster.clear },
+            { label: 'Supprimer…', run: onRemoveMode },
+            { label: 'Rafraîchir la page', run: onRefresh }
         ];
         return {
             columns: ROSTER_COLUMNS,
@@ -182,6 +185,7 @@ export function createCharacterMenu({ scene, camera, onChange, onPlay, onPose, o
         const actions = [
             ...(roster ? [{ label: 'Personnages  ▶', run: () => show(rosterMenu(roster)) }] : []),
             { label: 'Supprimer…', run: onRemoveMode },
+            { label: 'Rafraîchir la page', run: onRefresh },
             { label: 'Quitter la VR', run: onExit },
             { label: 'Fermer ce menu', run: close }
         ];

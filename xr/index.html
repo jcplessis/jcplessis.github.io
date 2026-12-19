@@ -67,8 +67,19 @@
             background: white;
             pointer-events: none;
         }
+        #refresh {
+            position: absolute;
+            bottom: 10px;
+            left: 10px;
+            padding: 8px 12px;
+            border: 0;
+            background: rgba(0, 0, 0, 0.7);
+            color: white;
+            font: bold 14px Arial, sans-serif;
+            cursor: pointer;
+        }
         body.pointer-locked #crosshair { display: block; }
-        body.clean-view #info, body.clean-view #picker, body.clean-view #VRButton, body.clean-view #crosshair { display: none !important; }
+        body.clean-view #info, body.clean-view #picker, body.clean-view #VRButton, body.clean-view #refresh, body.clean-view #crosshair { display: none !important; }
     </style>
 </head>
 <body>
@@ -76,14 +87,15 @@
     <details id="info" open>
         <summary>Aide</summary>
         <div>Remarque : WebXR exige HTTPS (ou localhost). Si la page ne propose pas ENTER VR, vérifiez l'accès via HTTPS et que votre navigateur prend en charge WebXR.</div>
-        <div>Sur PC : ZQSD ou flèches pour se déplacer, Espace pour monter, Ctrl gauche pour descendre, clic puis souris pour regarder, Échap pour libérer la souris. Clic sur un personnage pour l'animer au hasard, clic molette pour choisir l'animation. O en visant un personnage pour lui donner une pose fixe. Clic droit sur un personnage marqué d'un cintre pour changer son costume. P pour ajouter ou retirer des personnages. X pour le mode suppression : un clic retire l'accessoire de tête ou l'arbre visé. H pour masquer l'interface.</div>
+        <div>Sur PC : ZQSD ou flèches pour se déplacer, Espace pour monter, Ctrl gauche pour descendre, clic puis souris pour regarder, Échap pour libérer la souris. Clic sur un personnage pour l'animer au hasard, clic molette pour choisir l'animation. O en visant un personnage pour lui donner une pose fixe. Clic droit sur un personnage marqué d'un cintre pour changer son costume. P pour ajouter ou retirer des personnages. X pour le mode suppression : un clic retire l'accessoire (chapeau, cape, sac, bijou…) ou l'arbre visé. H pour masquer l'interface.</div>
         <div>En VR : stick gauche pour se déplacer, stick droit pour tourner. Gâchette droite sur un personnage pour l'animer au hasard, gâchette gauche pour ses costumes, bouton latéral pour choisir l'animation, bouton Y ou B pour une pose fixe. Bouton X ou A pour ajouter ou retirer des personnages. Clic du stick droit pour le mode suppression, puis gâchette. Les cheveux et les vêtements réagissent à vos mains.</div>
-        <div>En VR à mains nues : pincer en visant un personnage pour ouvrir son menu, pincer à nouveau pour y choisir, par exemple « Supprimer… ». Pincer puis déplacer la main : main gauche pour avancer, main droite pour tourner. Toucher la pastille du poignet gauche, ou pincer la paume gauche vers soi, pour ouvrir le menu général : personnages, suppression, quitter la VR.</div>
+        <div>En VR à mains nues : pincer en visant un personnage pour ouvrir son menu, pincer à nouveau pour y choisir, par exemple « Supprimer… ». Pincer puis déplacer la main : main gauche pour avancer, main droite pour tourner. Toucher la pastille du poignet gauche, ou pincer la paume gauche vers soi, pour ouvrir le menu général : personnages, suppression, rafraîchir, quitter la VR.</div>
         <div id="debug" style="max-height: 600px; overflow: auto;"></div>
     </details>
     <details id="picker" hidden>
         <summary>Personnages</summary>
     </details>
+    <button id="refresh">⟳ Rafraîchir</button>
     <script type="importmap">
     {
         "imports": {
@@ -157,7 +169,8 @@ function init() {
     menu = createCharacterMenu({
         scene, camera, onChange: refreshShadows, onPlay: animateCharacter, onPose: poseCharacter,
         onRemoveMode: () => remover.start(),
-        onExit: () => renderer.xr.getSession()?.end()
+        onExit: () => renderer.xr.getSession()?.end(),
+        onRefresh: refreshPage
     });
     remover = createRemover({ scene, menu, characters, trees: landscape.trees, onChange: refreshShadows });
     createRoster({
@@ -183,6 +196,7 @@ function init() {
         setupCharacterPicker(document.getElementById('picker'), roster);
     }).catch((error) => console.error('Erreur personnages :', error));
 
+    document.getElementById('refresh').addEventListener('click', refreshPage);
     window.addEventListener('resize', onWindowResize);
     setupHelp();
     setupDesktopControls();
@@ -193,6 +207,17 @@ function init() {
     renderer.xr.addEventListener('sessionend', () => menu.close());
 }
 
+
+// Recharge la page avec la dernière version de ses fichiers, que le navigateur garde
+// sinon plusieurs minutes en mémoire. Le navigateur fait alors quitter la VR.
+async function refreshPage() {
+    const folder = new URL('.', location.href).href;
+    const files = performance.getEntriesByType('resource').map(({ name }) => name)
+        .filter((name) => name.startsWith(folder) && name.endsWith('.js'));
+    await Promise.allSettled([location.href, ...files].map((file) => fetch(file, { cache: 'reload' })));
+    await renderer.xr.getSession()?.end().catch(() => {});
+    location.reload();
+}
 
 function enableShadows(object) {
     object.traverse((child) => {
@@ -218,8 +243,8 @@ function handleControllers(delta) {
     // Bouton X (gauche) ou A (droite), ou geste « menu » à main nue, une fois par appui
     const pressed = [...session.inputSources].find(({ gamepad }) => gamepad?.buttons[4]?.pressed);
     if (pressed && !rosterButtonHeld) {
-        if (pressed.hand) menu.toggleMain(roster);
-        else if (roster) menu.toggleRoster(roster);
+        if (pressed.hand || !roster) menu.toggleMain(roster);
+        else menu.toggleRoster(roster);
     }
     rosterButtonHeld = !!pressed;
 
