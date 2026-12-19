@@ -6,7 +6,7 @@ import {
 } from '@pixiv/three-vrm';
 import { Rig, createAnimator, restPose } from './character-rig.js';
 import { MAX_EYE_TURN } from './gaze.js';
-import { HAND_RADIUS, SWAY_REACH, hands } from './hands.js';
+import { SWAY_REACH, contacts } from './hands.js';
 
 const MMD_UNIT = 0.08;                   // m, unité des hauteurs dans les animations
 const WIND = 0.12;                       // même unité que la gravité des os à ressort
@@ -82,8 +82,8 @@ class SpringCloth {
     constructor(vrm) {
         this.vrm = vrm;
         this.time = 0;
-        this.colliders = hands.map(() => (
-            new VRMSpringBoneCollider(new VRMSpringBoneColliderShapeSphere({ radius: HAND_RADIUS }))));
+        this.colliders = contacts.map(({ radius }) => (
+            new VRMSpringBoneCollider(new VRMSpringBoneColliderShapeSphere({ radius }))));
         const spine = vrm.humanoid.getRawBoneNode('spine');
         this.joints = [...(vrm.springBoneManager?.joints ?? [])].map((joint) => {
             const { settings, bone, colliderGroups } = joint;
@@ -105,12 +105,12 @@ class SpringCloth {
         this.time += delta;
         const gust = 0.5 + 0.35 * Math.sin(this.time * 1.6) + 0.15 * Math.sin(this.time * 3.7);
         this.colliders.forEach((collider, i) => {
-            collider.position.copy(hands[i].active ? hands[i].position : AWAY);
+            collider.position.copy(contacts[i].active ? contacts[i].position : AWAY);
         });
+        const swaying = contacts.filter(({ active, sway }) => active && sway.lengthSq() > 0);
         for (const { joint, settings, gravity, hanging } of this.joints) {
             settings.gravityDir.copy(gravity).addScaledVector(WIND_DIRECTION, WIND * gust);
-            for (const { active, position, sway } of hanging ? hands : []) {
-                if (!active) continue;
+            for (const { position, sway } of hanging ? swaying : []) {
                 const distance = joint.bone.getWorldPosition(place).distanceTo(position);
                 settings.gravityDir.addScaledVector(sway, SWAY * Math.max(0, 1 - distance / SWAY_REACH));
             }

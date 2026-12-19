@@ -124,6 +124,26 @@ export function createCharacterMenu({ scene, camera, onChange, onPlay, onPose })
         };
     }
 
+    // Tous les menus d'un personnage, pour les mains nues, qui n'ont pas de boutons
+    function fullMenu(character) {
+        const actions = [];
+        if (character.mesh.userData.animator) {
+            actions.push(
+                { label: 'Animation au hasard', run: () => onPlay(character) },
+                { label: 'Animations  ▶', run: () => show(animationMenu(character)) },
+                { label: 'Poses  ▶', run: () => show(poseMenu(character)) });
+        }
+        if (character.outfits.length > 1) {
+            actions.push({ label: 'Costumes  ▶', run: () => show(costumeMenu(character)) });
+        }
+        return {
+            character,
+            title: () => character.name,
+            items: () => actions.map(({ label }) => ({ label, action: true })),
+            choose(i) { actions[i].run(); }
+        };
+    }
+
     let rosterPage = 0;
     function rosterMenu(roster) {
         const perPage = ROSTER_COLUMNS * ROSTER_ROWS;
@@ -308,6 +328,13 @@ export function createCharacterMenu({ scene, camera, onChange, onPlay, onPose })
         toggle(ray, ({ mesh }) => !!mesh.userData.animator, animationMenu);
     }
 
+    /** Ouvre le menu qui mène à tous les autres. */
+    function everything(character) {
+        show(fullMenu(character));
+    }
+
+    const isAimed = (ray) => itemAt(ray) !== null;
+
     /** Touche O, bouton Y ou B. */
     function poses(ray) {
         toggle(ray, ({ mesh }) => !!mesh.userData.animator, poseMenu);
@@ -333,5 +360,5 @@ export function createCharacterMenu({ scene, camera, onChange, onPlay, onPose })
         if (!visible) close();
     }
 
-    return { add, remove, characterAt, select, costumes, animations, poses, toggleRoster, close, update, setMarkersVisible };
+    return { add, remove, characterAt, select, costumes, animations, poses, everything, isAimed, toggleRoster, close, update, setMarkersVisible };
 }

@@ -2,7 +2,7 @@
 // MMD (masse, freinage, angle maximum, ressort de chaque pièce). Chaque personnage
 // éveillé a son propre monde physique, détruit dès qu'il se fige.
 import * as THREE from 'three';
-import { HAND_RADIUS, SWAY_REACH, hands } from './hands.js';
+import { SWAY_REACH, contacts } from './hands.js';
 
 const AMMO_URL = 'https://unpkg.com/three@0.160.0/examples/jsm/libs/ammo.wasm.js';
 const STEP = 1 / 65;          // s, pas de calcul conseillé par three.js
@@ -102,12 +102,12 @@ function defineClothPhysics(MMDPhysics) {
         }
 
         /** Boules invisibles pour les mains, qui ne poussent que les pièces données. */
-        addHands(count, radius, bodies) {
+        addHands(radii, bodies) {
             const group = this.reserveGroup(bodies);
             this.vector = new Ammo.btVector3(0, 0, 0);
             this.transform = new Ammo.btTransform();
             this.transform.setIdentity();
-            this.hands = Array.from({ length: count }, () => {
+            this.hands = radii.map((radius) => {
                 this.vector.setValue(0, -1000, 0);
                 this.transform.setOrigin(this.vector);
                 const shape = new Ammo.btSphereShape(radius);
@@ -214,7 +214,7 @@ class Cloth {
         this.hanging = this.findHanging();
         const draped = this.physics.bodies.filter(({ params }) => params.draped && params.type !== 0);
         if (draped.length) this.physics.addGround(0, draped);
-        this.physics.addHands(hands.length, HAND_RADIUS / this.size,
+        this.physics.addHands(contacts.map(({ radius }) => radius / this.size),
             this.pieces.filter((piece) => !this.hanging.includes(piece)).map(({ body }) => body));
     }
 
@@ -233,7 +233,7 @@ class Cloth {
 
     touch(delta) {
         const { parent } = this.skinned;
-        hands.forEach(({ active, position: place, sway: speed }, i) => {
+        contacts.forEach(({ active, position: place, sway: speed }, i) => {
             if (!active) {
                 this.physics.moveHand(i, AWAY);
                 return;
