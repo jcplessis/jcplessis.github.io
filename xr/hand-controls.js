@@ -1,6 +1,6 @@
 // Commandes à mains nues, en VR. Pincer en visant un personnage ouvre son menu. Pincer
 // puis déplacer la main imite un joystick : main gauche pour se déplacer, main droite
-// pour tourner. Toucher le bouton du poignet gauche ouvre la liste des personnages.
+// pour tourner. En mode suppression, pincer retire ce qui est visé. Toucher le bouton du poignet gauche ouvre le menu général.
 import * as THREE from 'three';
 
 const DEAD_ZONE = 0.025;                 // m, en deçà la main est considérée immobile
@@ -12,7 +12,7 @@ const KNUCKLE = 'index-finger-phalanx-proximal';     // ne bouge pas quand les d
 const GOLD = 0xffd166;
 const UP = new THREE.Vector3(0, 1, 0);
 
-// Silhouettes dorées dans une pastille sombre
+// Trois barres dorées dans une pastille sombre
 function createWristButton() {
     const canvas = document.createElement('canvas');
     canvas.width = canvas.height = 128;
@@ -24,14 +24,7 @@ function createWristButton() {
     ctx.beginPath();
     ctx.arc(64, 64, 58, 0, Math.PI * 2);
     ctx.stroke();
-    for (const x of [44, 84]) {
-        ctx.beginPath();
-        ctx.arc(x, 48, 12, 0, Math.PI * 2);
-        ctx.fill();
-        ctx.beginPath();
-        ctx.arc(x, 88, 18, Math.PI, 0);
-        ctx.fill();
-    }
+    for (const y of [42, 64, 86]) ctx.fillRect(36, y - 5, 56, 10);
     const texture = new THREE.CanvasTexture(canvas);
     texture.colorSpace = THREE.SRGBColorSpace;
     const button = new THREE.Mesh(
@@ -43,10 +36,10 @@ function createWristButton() {
 
 /**
  * controllerRay(controller) : rayon de pointage. move(x, y, delta) et turn(x) : mêmes
- * effets que les joysticks. roster() : liste des personnages, ou null.
+ * effets que les joysticks. remover : voir remover.js. roster() : liste des personnages, ou null.
  * Renvoie { isBare(controller), update(delta) }.
  */
-export function setupHandControls({ renderer, camera, cameraRig, menu, controllerRay, move, turn, roster }) {
+export function setupHandControls({ renderer, camera, cameraRig, menu, remover, controllerRay, move, turn, roster }) {
     const button = createWristButton();
     let touching = false;
     const marker = new THREE.MeshBasicMaterial({ color: GOLD, transparent: true, opacity: 0.8, depthTest: false });
@@ -79,13 +72,15 @@ export function setupHandControls({ renderer, camera, cameraRig, menu, controlle
             if (!slot.side) return;
             const ray = controllerRay(controller);
             if (menu.isAimed(ray)) menu.select(ray);
-            else slot.pinch = { start: fromHead(slot), character: menu.characterAt(ray), dragging: false };
+            else slot.pinch = { start: fromHead(slot), ray, character: menu.characterAt(ray), dragging: false };
         });
         controller.addEventListener('selectend', () => {
             const { pinch } = slot;
             release();
             if (!pinch || pinch.dragging) return;
-            if (pinch.character) menu.everything(pinch.character);
+            if (remover.active) {
+                if (!remover.remove(pinch.ray)) remover.start();     // ramène le panneau devant soi
+            } else if (pinch.character) menu.everything(pinch.character);
             else menu.close();
         });
         return slot;
@@ -128,17 +123,15 @@ export function setupHandControls({ renderer, camera, cameraRig, menu, controlle
     }
 
     function updateButton() {
-        const list = roster();
-        button.visible = !!list;
         const finger = slots.find(({ side, hand }) => side === 'right' && hand.visible)?.hand.joints['index-finger-tip'];
         const wrist = slots.find(({ side, hand }) => side === 'left' && hand.visible)?.hand.joints.wrist;
-        if (!list || !finger?.visible || !wrist?.visible) return;
+        if (!finger?.visible || !wrist?.visible) return;
         const distance = finger.getWorldPosition(new THREE.Vector3())
             .distanceTo(button.getWorldPosition(new THREE.Vector3()));
         if (distance > RELEASE) touching = false;
         if (distance > TOUCH || touching) return;
         touching = true;
-        menu.toggleRoster(list);
+        menu.toggleMain(roster());
     }
 
     return {

@@ -365,6 +365,7 @@ function addTrees(scene) {
         });
         mesh.frustumCulled = false;
         scene.add(mesh);
+        return mesh;
     };
 
     const crown = new THREE.IcosahedronGeometry(2.3, 2);
@@ -374,12 +375,19 @@ function addTrees(scene) {
         const k = 0.8 + 0.4 * noise2(x * 1.1 + y * 0.7 + 20, z * 1.1 - y * 0.6 + 20);
         p.setXYZ(i, x * k, y * k * 1.1 + 4, z * k);
     }
-    addInstances(crown, 0x5d8a38, broadleaf, 0.5);
-    addInstances(new THREE.CylinderGeometry(0.16, 0.28, 3, 6).translate(0, 1.5, 0), 0x6b4d33, broadleaf, 0.2);
-    addInstances(new THREE.ConeGeometry(2.2, 10, 7).translate(0, 5.5, 0), 0x33572f, conifers, 0.5);
+    return [
+        [
+            addInstances(crown, 0x5d8a38, broadleaf, 0.5),
+            addInstances(new THREE.CylinderGeometry(0.16, 0.28, 3, 6).translate(0, 1.5, 0), 0x6b4d33, broadleaf, 0.2)
+        ],
+        [addInstances(new THREE.ConeGeometry(2.2, 10, 7).translate(0, 5.5, 0), 0x33572f, conifers, 0.5)]
+    ];
 }
 
-/** Ajoute le paysage à la scène et renvoie update(temps en s, position du joueur). */
+/**
+ * Ajoute le paysage à la scène. Renvoie { trees, update(temps en s, position du joueur) },
+ * où trees liste les essences d'arbres, chacune une liste d'InstancedMesh.
+ */
 export function createLandscape(scene) {
     const uniforms = { uTime: { value: 0 }, uPlayer: { value: new THREE.Vector2() } };
     addSky(scene);
@@ -387,11 +395,14 @@ export function createLandscape(scene) {
     addGround(scene, speckleTexture());
     addMountains(scene);
     addFields(scene);
-    addTrees(scene);
+    const trees = addTrees(scene);
     addPlants(scene, uniforms);
 
-    return function update(time, playerPosition) {
-        uniforms.uTime.value = time;
-        uniforms.uPlayer.value.set(playerPosition.x, playerPosition.z);
+    return {
+        trees,
+        update(time, playerPosition) {
+            uniforms.uTime.value = time;
+            uniforms.uPlayer.value.set(playerPosition.x, playerPosition.z);
+        }
     };
 }

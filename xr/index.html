@@ -76,9 +76,9 @@
     <details id="info" open>
         <summary>Aide</summary>
         <div>Remarque : WebXR exige HTTPS (ou localhost). Si la page ne propose pas ENTER VR, vérifiez l'accès via HTTPS et que votre navigateur prend en charge WebXR.</div>
-        <div>Sur PC : ZQSD ou flèches pour se déplacer, Espace pour monter, Ctrl gauche pour descendre, clic puis souris pour regarder, Échap pour libérer la souris. Clic sur un personnage pour l'animer au hasard, clic molette pour choisir l'animation. O en visant un personnage pour lui donner une pose fixe. Clic droit sur un personnage marqué d'un cintre pour changer son costume. P pour ajouter ou retirer des personnages. H pour masquer l'interface.</div>
-        <div>En VR : stick gauche pour se déplacer, stick droit pour tourner. Gâchette droite sur un personnage pour l'animer au hasard, gâchette gauche pour ses costumes, bouton latéral pour choisir l'animation, bouton Y ou B pour une pose fixe. Bouton X ou A pour ajouter ou retirer des personnages. Les cheveux et les vêtements réagissent à vos mains.</div>
-        <div>En VR à mains nues : pincer en visant un personnage pour ouvrir son menu, pincer à nouveau pour y choisir. Pincer puis déplacer la main : main gauche pour avancer, main droite pour tourner. Toucher la pastille du poignet gauche, ou pincer la paume vers soi, pour ajouter ou retirer des personnages.</div>
+        <div>Sur PC : ZQSD ou flèches pour se déplacer, Espace pour monter, Ctrl gauche pour descendre, clic puis souris pour regarder, Échap pour libérer la souris. Clic sur un personnage pour l'animer au hasard, clic molette pour choisir l'animation. O en visant un personnage pour lui donner une pose fixe. Clic droit sur un personnage marqué d'un cintre pour changer son costume. P pour ajouter ou retirer des personnages. X pour le mode suppression : un clic retire l'accessoire de tête ou l'arbre visé. H pour masquer l'interface.</div>
+        <div>En VR : stick gauche pour se déplacer, stick droit pour tourner. Gâchette droite sur un personnage pour l'animer au hasard, gâchette gauche pour ses costumes, bouton latéral pour choisir l'animation, bouton Y ou B pour une pose fixe. Bouton X ou A pour ajouter ou retirer des personnages. Clic du stick droit pour le mode suppression, puis gâchette. Les cheveux et les vêtements réagissent à vos mains.</div>
+        <div>En VR à mains nues : pincer en visant un personnage pour ouvrir son menu, pincer à nouveau pour y choisir, par exemple « Supprimer… ». Pincer puis déplacer la main : main gauche pour avancer, main droite pour tourner. Toucher la pastille du poignet gauche, ou pincer la paume gauche vers soi, pour ouvrir le menu général : personnages, suppression, quitter la VR.</div>
         <div id="debug" style="max-height: 600px; overflow: auto;"></div>
     </details>
     <details id="picker" hidden>
@@ -102,6 +102,7 @@
         import { setupCharacterPicker } from './character-picker.js';
         import { setupHands } from './hands.js';
         import { setupHandControls } from './hand-controls.js';
+        import { createRemover } from './remover.js';
         import { createFpsMeter } from './fps-meter.js';
 
         const debugEl = document.getElementById('debug');
@@ -118,7 +119,7 @@
                 .catch(err => log(`isSessionSupported error : ${err}`));
         }
 
-        let renderer, scene, camera, cameraRig, updateLandscape, updateFps, updateHands, handControls, menu;
+        let renderer, scene, camera, cameraRig, updateLandscape, updateFps, updateHands, handControls, menu, remover;
         let roster = null;       // les personnages, s'il y a un choix à faire
         const playerPosition = new THREE.Vector3();
         let clock = new THREE.Clock();
@@ -147,12 +148,18 @@ function init() {
         log(`Erreur bouton VR : ${err}`);
     }
 
-    updateLandscape = createLandscape(scene);
+    const landscape = createLandscape(scene);
+    updateLandscape = landscape.update;
     updateFps = createFpsMeter(camera, renderer);
     updateHands = setupHands(renderer, cameraRig);
 
     const refreshShadows = () => { renderer.shadowMap.needsUpdate = true; };
-    menu = createCharacterMenu({ scene, camera, onChange: refreshShadows, onPlay: animateCharacter, onPose: poseCharacter });
+    menu = createCharacterMenu({
+        scene, camera, onChange: refreshShadows, onPlay: animateCharacter, onPose: poseCharacter,
+        onRemoveMode: () => remover.start(),
+        onExit: () => renderer.xr.getSession()?.end()
+    });
+    remover = createRemover({ scene, menu, characters, trees: landscape.trees, onChange: refreshShadows });
     createRoster({
         prepare: enableShadows,
         onAdd(character) {
@@ -180,7 +187,7 @@ function init() {
     setupHelp();
     setupDesktopControls();
     handControls = setupHandControls({
-        renderer, camera, cameraRig, menu, controllerRay, move, turn, roster: () => roster
+        renderer, camera, cameraRig, menu, remover, controllerRay, move, turn, roster: () => roster
     });
     setupControllers();
     renderer.xr.addEventListener('sessionend', () => menu.close());
@@ -201,6 +208,7 @@ let turnReady = true;
 
 // Joystick gauche : avancer / reculer / pas de côté. Joystick droit : rotation.
 let rosterButtonHeld = false;
+let removeButtonHeld = false;
 const poseButtonsHeld = new Set();          // manettes dont le bouton Y ou B est enfoncé
 
 function handleControllers(delta) {
@@ -208,9 +216,12 @@ function handleControllers(delta) {
     if (!session) return;
 
     // Bouton X (gauche) ou A (droite), ou geste « menu » à main nue, une fois par appui
-    const pressed = [...session.inputSources].some(({ gamepad }) => gamepad?.buttons[4]?.pressed);
-    if (pressed && !rosterButtonHeld && roster) menu.toggleRoster(roster);
-    rosterButtonHeld = pressed;
+    const pressed = [...session.inputSources].find(({ gamepad }) => gamepad?.buttons[4]?.pressed);
+    if (pressed && !rosterButtonHeld) {
+        if (pressed.hand) menu.toggleMain(roster);
+        else if (roster) menu.toggleRoster(roster);
+    }
+    rosterButtonHeld = !!pressed;
 
     for (const input of session.inputSources) {
         if (!input.gamepad || input.hand) continue;     // mains nues : hand-controls.js
@@ -224,7 +235,13 @@ function handleControllers(delta) {
         const x = input.gamepad.axes[2] || 0;
         const y = input.gamepad.axes[3] || 0;
         if (input.handedness === 'left') move(x, y, delta);
-        if (input.handedness === 'right') turn(x);
+        if (input.handedness === 'right') {
+            turn(x);
+            // Clic du stick droit : mode suppression
+            const clicked = !!input.gamepad.buttons[3]?.pressed;
+            if (clicked && !removeButtonHeld) remover.toggle();
+            removeButtonHeld = clicked;
+        }
     }
 }
 
@@ -345,6 +362,7 @@ function setupDesktopControls() {
             picker.open = !picker.open;
             if (picker.open) document.exitPointerLock();     // rend la souris
         }
+        if (e.code === 'KeyX' && interfaceVisible) remover.toggle();
         if (e.code === 'KeyO') menu.poses(mouseRay());
         if (e.code !== 'KeyH') return;
         interfaceVisible = !interfaceVisible;
@@ -365,8 +383,13 @@ function setupDesktopControls() {
             menu.animations(mouseRay());
         }
         clickedCharacter = null;
-        if (e.button !== 0 || menu.select(mouseRay())) return;
-        clickedCharacter = menu.characterAt(mouseRay());
+        if (e.button !== 0) return;
+        if (remover.active && !menu.isAimed(mouseRay())) {
+            if (remover.remove(mouseRay())) return;
+        } else {
+            if (menu.select(mouseRay())) return;
+            clickedCharacter = menu.characterAt(mouseRay());
+        }
         dragDistance = 0;
         if (clickedCharacter) return;
         // Si la capture est refusée, on peut toujours regarder en glissant
@@ -488,6 +511,10 @@ function setupControllers() {
         controller.addEventListener('selectstart', () => {
             if (handControls.isBare(controller)) return;
             const ray = controllerRay(controller);
+            if (remover.active && !menu.isAimed(ray)) {
+                if (!remover.remove(ray)) remover.start();       // ramène le panneau devant soi
+                return;
+            }
             if (controllers.get('left') === controller) {
                 menu.costumes(ray);
             } else if (!menu.select(ray)) {
@@ -544,9 +571,11 @@ function handleKeyboard(delta) {
                 for (const character of characters) character.bob(clock.elapsedTime);
                 updateFocus(delta);
                 updateAnimations(delta);
-                menu.update(renderer.xr.isPresenting
+                const rays = renderer.xr.isPresenting
                     ? [...controllers.values()].map(controllerRay)
-                    : [mouseRay()]);
+                    : [mouseRay()];
+                remover.update(delta, rays);
+                menu.update(rays);
                 renderer.render(scene, camera);
             });
         }

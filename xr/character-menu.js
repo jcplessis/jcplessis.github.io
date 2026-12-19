@@ -51,8 +51,9 @@ function markerMaterial() {
  * onChange() : un costume a changé.
  * onPlay(character, name) : une animation a été choisie.
  * onPose(character, name) : une pose fixe a été choisie, ou le repos (null).
+ * onRemoveMode() : le mode suppression est demandé. onExit() : quitter la VR.
  */
-export function createCharacterMenu({ scene, camera, onChange, onPlay, onPose }) {
+export function createCharacterMenu({ scene, camera, onChange, onPlay, onPose, onRemoveMode, onExit }) {
     const characters = [];
     const markers = markerMaterial();
     const raycaster = new THREE.Raycaster();
@@ -79,7 +80,7 @@ export function createCharacterMenu({ scene, camera, onChange, onPlay, onPose })
     }
 
     // Contenu d'un menu : { title, items(), choose(i) }, et selon les cas character,
-    // columns et size. Un élément : { label, selected, action } ; action = bouton.
+    // columns, size, aside (placé sur le côté), drop (abaissé, en m) et onClose(). Un élément : { label, selected, action } ; action = bouton.
     function costumeMenu(character) {
         return {
             character,
@@ -136,6 +137,7 @@ export function createCharacterMenu({ scene, camera, onChange, onPlay, onPose })
         if (character.outfits.length > 1) {
             actions.push({ label: 'Costumes  ▶', run: () => show(costumeMenu(character)) });
         }
+        actions.push({ label: 'Supprimer…', run: onRemoveMode });
         return {
             character,
             title: () => character.name,
@@ -172,6 +174,21 @@ export function createCharacterMenu({ scene, camera, onChange, onPlay, onPose })
                 if (i >= perPage) actions[i - perPage].run();
                 else roster.toggle(visible()[i]);
             }
+        };
+    }
+
+    // Menu général, pour les mains nues. roster : null s'il n'y a pas de choix à faire
+    function mainMenu(roster) {
+        const actions = [
+            ...(roster ? [{ label: 'Personnages  ▶', run: () => show(rosterMenu(roster)) }] : []),
+            { label: 'Supprimer…', run: onRemoveMode },
+            { label: 'Quitter la VR', run: onExit },
+            { label: 'Fermer ce menu', run: close }
+        ];
+        return {
+            title: () => 'Menu',
+            items: () => actions.map(({ label }) => ({ label, action: true })),
+            choose(i) { actions[i].run(); }
         };
     }
 
@@ -212,9 +229,10 @@ export function createCharacterMenu({ scene, camera, onChange, onPlay, onPose })
         texture.needsUpdate = true;
     }
 
+    /** Ouvre un panneau, à la place de celui qui est ouvert. */
     function show(content) {
         close();
-        const { character, columns = 1, size = PANEL_SIZE } = content;
+        const { character, aside = !!character, drop = 0, columns = 1, size = PANEL_SIZE } = content;
         const width = columns > 1 ? columns * COLUMN_WIDTH : PANEL_WIDTH;
         const height = TITLE_HEIGHT + Math.ceil(content.items().length / columns) * ROW_HEIGHT + 12;
         const { ctx, texture } = canvasTexture(width, height);
@@ -234,11 +252,12 @@ export function createCharacterMenu({ scene, camera, onChange, onPlay, onPose })
         }
         toward.normalize();
         mesh.position.copy(eye).addScaledVector(toward, distance);
-        if (character) {
-            // Entre le joueur et le personnage, décalé à droite pour ne pas le cacher
+        if (aside) {
+            // Devant le joueur, décalé à droite pour ne pas cacher ce qu'il regarde
             const right = new THREE.Vector3().crossVectors(toward, new THREE.Vector3(0, 1, 0));
             mesh.position.addScaledVector(right, distance * Math.max(0.42, size / 2 + 0.12));
         }
+        mesh.position.y -= drop;
         mesh.lookAt(eye);
         mesh.scale.setScalar(distance * size);
         mesh.updateMatrixWorld();
@@ -249,11 +268,13 @@ export function createCharacterMenu({ scene, camera, onChange, onPlay, onPose })
 
     function close() {
         if (!open) return;
+        const { onClose } = open.content;
         scene.remove(open.mesh);
         open.mesh.geometry.dispose();
         open.mesh.material.dispose();
         open.texture.dispose();
         open = null;
+        onClose?.();
     }
 
     // Numéro de l'élément visé, -1 sur le reste du panneau, null en dehors
@@ -346,6 +367,12 @@ export function createCharacterMenu({ scene, camera, onChange, onPlay, onPose })
         else show(rosterMenu(roster));
     }
 
+    /** Pastille du poignet ou geste « menu » : ouvre ou ferme le menu général. */
+    function toggleMain(roster) {
+        if (open && !open.content.character) close();
+        else show(mainMenu(roster));
+    }
+
     /** À appeler à chaque image avec les rayons de pointage actifs. */
     function update(rays) {
         if (!open) return;
@@ -360,5 +387,5 @@ export function createCharacterMenu({ scene, camera, onChange, onPlay, onPose })
         if (!visible) close();
     }
 
-    return { add, remove, characterAt, select, costumes, animations, poses, everything, isAimed, toggleRoster, close, update, setMarkersVisible };
+    return { add, remove, characterAt, select, costumes, animations, poses, everything, isAimed, show, toggleRoster, toggleMain, close, update, setMarkersVisible };
 }
