@@ -518,6 +518,7 @@ function handleKeyboard(delta) {
                 camera.getWorldPosition(playerPosition);
                 updateLandscape(clock.elapsedTime, playerPosition);
                 updateHands(delta);
+                for (const character of characters) character.bob(clock.elapsedTime);
                 updateFocus(delta);
                 updateAnimations(delta);
                 menu.update(renderer.xr.isPresenting

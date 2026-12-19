@@ -13,6 +13,11 @@ const CLOTH_BLEND = 0.6;                 // s, entrée de la physique des tissus
 const SETTLE_TIME = 1.2;                 // s, pour que les tissus retombent après une animation
 const DOWN = new THREE.Vector3(0, -1, 0);
 const SLEEVE_DROP = 0.85;                // 0 : manches raides, 1 : tombent à la verticale
+const STANDING = { hip: 0, knee: 0, ankle: 0 };
+const DANGLE = {                         // un genou plus replié que l'autre, pointes vers le bas
+    左: { hip: 0.05, knee: 0.35, ankle: 0.5 },
+    右: { hip: -0.3, knee: 1, ankle: 0.6 }
+};
 const FINGERS = ['人指', '中指', '薬指', '小指'];
 const JOINTS = ['１', '２', '３'];
 // Expressions MMD, par ordre de préférence. smile : yeux plissés ; lips et brows :
@@ -56,6 +61,7 @@ export class Rig {
         this.bones = bones;
         this.unit = unit;
         this.gaze = new Gaze();
+        this.floating = false;           // jambes pendantes, pour qui ne touche pas le sol
         const at = (name) => {
             const bone = this.bones.get(name);
             return bone && new THREE.Vector3().setFromMatrixPosition(bone.matrixWorld);
@@ -195,9 +201,10 @@ export class Rig {
         // Genoux fléchis, pieds à plat. Les os « D » portent la peau des jambes.
         for (const side of ['左', '右']) {
             for (const suffix of ['', 'D']) {
-                this.turn(side + '足' + suffix, -pose.crouch, 0, 0);
-                this.turn(side + 'ひざ' + suffix, 2 * pose.crouch, 0, 0);
-                this.turn(side + '足首' + suffix, -pose.crouch, 0, 0);
+                const { hip, knee, ankle } = this.floating ? DANGLE[side] : STANDING;
+                this.turn(side + '足' + suffix, hip - pose.crouch, 0, 0);
+                this.turn(side + 'ひざ' + suffix, knee + 2 * pose.crouch, 0, 0);
+                this.turn(side + '足首' + suffix, ankle - pose.crouch, 0, 0);
             }
         }
         this.poseGaze(this.gaze);
@@ -357,10 +364,12 @@ function breathe(pose, time, weight) {
 
 /**
  * Transforme un SkinnedMesh MMD en Mesh statique au repos, avec userData.animator.
+ * floating : il flotte, les jambes pendantes.
  */
-export function createRestingMesh(skinned) {
+export function createRestingMesh(skinned, { floating = false } = {}) {
     keepUsefulMorphs(skinned);
     const rig = new MmdRig(skinned);
+    rig.floating = floating;
     rig.apply(restPose());
     const mesh = new THREE.Mesh(createBakedGeometry(skinned), skinned.material);
     bakePose(skinned, mesh.geometry);

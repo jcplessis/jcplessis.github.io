@@ -7,7 +7,7 @@
 //    { "name": "Diluc", "outfits": [{ "label": "Tenue d'origine", "file": "a.pmx" },
 //                                   { "label": "Costume", "file": "b.pmx", "scale": 0.08 }] }]
 // Sans position, le modèle prend place dans les cercles autour du centre.
-// rotation est en degrés.
+// rotation est en degrés. hover : hauteur (m) à laquelle il flotte, comme Paimon.
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { createRestingMesh } from './character-rig.js';
@@ -25,6 +25,8 @@ const FIRST_RADIUS = 6;      // rayon du premier cercle (m)
 const RING_GAP = 2.5;        // distance entre deux cercles
 const SPACING = 1.35;        // distance minimale entre deux voisins
 const PARALLEL_LOADS = 4;
+const BOB_HEIGHT = 0.04;     // m, balancement vertical d'un personnage qui flotte
+const BOB_SPEED = 1.8;       // rad/s
 const EMISSIVE = 0.25;
 
 // Réglages MMD prévus pour un autre éclairage que notre plein soleil
@@ -38,7 +40,7 @@ function adaptToSunlight(material) {
 
 let physics = null;
 
-async function loadModel(url) {
+async function loadModel(url, options) {
     if (/\.pm[dx]$/i.test(url)) {
         // Chargé à la demande : inutile sur le site public
         physics ??= loadClothPhysics();      // le premier personnage éveillé en a besoin
@@ -50,7 +52,7 @@ async function loadModel(url) {
             u.startsWith(FOLDER) ? u.replace(/%/g, '%25').replace(/#/g, '%23') : u));
         const skinned = await new MMDLoader(manager).loadAsync(url);
         [skinned.material].flat().forEach(adaptToSunlight);
-        return { object: createRestingMesh(skinned), defaultScale: MMD_SCALE };
+        return { object: createRestingMesh(skinned, options), defaultScale: MMD_SCALE };
     }
     if (/\.vrm$/i.test(url)) {
         const { vrmPlugin, createVrmCharacter } = await import('./vrm-character.js');
@@ -100,12 +102,12 @@ function circlePlace(index) {
 }
 
 // Un personnage : un groupe fixe dans la scène, dont on peut changer la tenue
-async function createCharacter({ name = '', outfits, position, rotation }, prepare) {
+async function createCharacter({ name = '', outfits, position, rotation, hover = 0 }, prepare) {
     const meshes = [];
     let disposed = false;
     const load = async (i) => {
         if (meshes[i]) return meshes[i];
-        const { object, defaultScale } = await loadModel(outfits[i].file);
+        const { object, defaultScale } = await loadModel(outfits[i].file, { floating: hover > 0 });
         if (disposed) {
             disposeObject(object);
             throw new Error('personnage retiré pendant le chargement');
@@ -116,10 +118,15 @@ async function createCharacter({ name = '', outfits, position, rotation }, prepa
     };
     const group = new THREE.Group();
     group.position.fromArray(position);
+    group.position.y += hover;
     group.rotation.y = THREE.MathUtils.degToRad(rotation);
 
     const character = {
         name, outfits, group, current: 0, mesh: await load(0),
+        /** Fait monter et descendre lentement celui qui flotte. */
+        bob(time) {
+            if (hover) group.position.y = position[1] + hover + BOB_HEIGHT * Math.sin(time * BOB_SPEED);
+        },
         async wear(i) {
             const mesh = await load(i);
             character.mesh.userData.animator?.stop();
