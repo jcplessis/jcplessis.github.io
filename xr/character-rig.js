@@ -5,6 +5,7 @@
 import * as THREE from 'three';
 import { ANIMATIONS } from './character-animations.js';
 import { createCloth, inModelSpace } from './cloth-physics.js';
+import { drape } from './drape.js';
 import { Gaze } from './gaze.js';
 
 const { degToRad, smoothstep } = THREE.MathUtils;
@@ -364,10 +365,12 @@ function breathe(pose, time, weight) {
 
 /**
  * Transforme un SkinnedMesh MMD en Mesh statique au repos, avec userData.animator.
- * dangling : ses jambes pendent, car il flotte.
+ * dangling : ses jambes pendent, car il flotte. draped : chaînes d'os à coucher sur le
+ * sol (voir drape.js).
  */
-export function createRestingMesh(skinned, { dangling = false } = {}) {
+export function createRestingMesh(skinned, { dangling = false, draped = [] } = {}) {
     keepUsefulMorphs(skinned);
+    if (draped.length) drape(skinned, draped);
     const rig = new MmdRig(skinned);
     rig.dangling = dangling;
     rig.apply(restPose());

@@ -8,7 +8,8 @@
 //                                   { "label": "Costume", "file": "b.pmx", "scale": 0.08 }] }]
 // Sans position, le modèle prend place dans les cercles autour du centre.
 // rotation est en degrés. Chaque tenue peut aussi avoir hover, hauteur (m) à laquelle le
-// personnage flotte, et dangle, pour laisser pendre ses jambes (Paimon).
+// personnage flotte, dangle, pour laisser pendre ses jambes (Paimon), et drape, pour
+// coucher une traîne sur le sol (voir drape.js).
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { createRestingMesh } from './character-rig.js';
@@ -108,7 +109,9 @@ async function createCharacter({ name = '', outfits, position, rotation }, prepa
     let disposed = false;
     const load = async (i) => {
         if (meshes[i]) return meshes[i];
-        const { object, defaultScale } = await loadModel(outfits[i].file, { dangling: outfits[i].dangle });
+        const { object, defaultScale } = await loadModel(outfits[i].file, {
+            dangling: outfits[i].dangle, draped: outfits[i].drape
+        });
         if (disposed) {
             disposeObject(object);
             throw new Error('personnage retiré pendant le chargement');
@@ -152,9 +155,9 @@ async function localEntries() {
     if (!DEV_HOST.test(location.hostname)) return [];
     const response = await fetch(FOLDER + 'models.json', { cache: 'no-store' });
     if (!response.ok) return [];
-    return (await response.json()).map(({ file, scale, hover, dangle, outfits, ...model }) => ({
+    return (await response.json()).map(({ file, scale, hover, dangle, drape, outfits, ...model }) => ({
         ...model,
-        outfits: (outfits ?? [{ label: '', file, scale, hover, dangle }]).map((outfit) => ({ ...outfit, file: FOLDER + outfit.file }))
+        outfits: (outfits ?? [{ label: '', file, scale, hover, dangle, drape }]).map((outfit) => ({ ...outfit, file: FOLDER + outfit.file }))
     }));
 }
 

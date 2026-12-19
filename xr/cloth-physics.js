@@ -10,6 +10,7 @@ const MAX_STEPS = 4;          // par image, au-delà la physique ralentit
 const STALL = 0.25;           // s, image trop longue : on repart de la pose
 const MAX_TURN = 20;          // rad/s, évite que de petites pièces se retournent d'un coup
 const MAX_STRETCH = 1;        // unité MMD (8 cm), évite que le tissu s'étire
+const GROUND_DEPTH = 10;      // unités MMD, pour que rien ne traverse le sol
 const GRAVITY = 98;           // réglage de three.js pour les modèles MMD
 const WIND = 14;              // même unité que la gravité
 const WIND_DIRECTION = new THREE.Vector3(0.8, 0, 0.5).normalize();   // celle de l'herbe
@@ -66,18 +67,43 @@ function defineClothPhysics(MMDPhysics) {
             this.world.stepSimulation(delta, MAX_STEPS, STEP);
         }
 
-        /** Boules invisibles pour les mains, qui ne poussent que les pièces données. */
-        addHands(count, radius, bodies) {
-            // Le moteur n'a que 16 groupes : on en prend un que le modèle n'utilise pas
-            const used = new Set(this.bodies.map(({ params }) => params.groupIndex));
+        // Groupe de collision réservé à ce que touchent seulement les pièces données.
+        // Le moteur n'en a que 16 : on en prend un que le modèle n'utilise pas.
+        reserveGroup(bodies) {
+            this.usedGroups ??= new Set(this.bodies.map(({ params }) => params.groupIndex));
             let index = 15;
-            while (index > 0 && used.has(index)) index--;
+            while (index > 0 && this.usedGroups.has(index)) index--;
+            this.usedGroups.add(index);
             const group = 1 << index;
             for (const piece of this.bodies) {
                 const proxy = piece.body.getBroadphaseProxy();
                 const others = proxy.get_m_collisionFilterMask() & ~group;
                 proxy.set_m_collisionFilterMask(bodies.includes(piece) ? others | group : others);
             }
+            return group;
+        }
+
+        /** Sol sur lequel reposent les pièces données. */
+        addGround(height, bodies) {
+            const group = this.reserveGroup(bodies);
+            const size = new Ammo.btVector3(200, GROUND_DEPTH, 200);
+            const shape = new Ammo.btBoxShape(size);
+            const place = new Ammo.btTransform();
+            place.setIdentity();
+            size.setValue(0, height - GROUND_DEPTH, 0);
+            place.setOrigin(size);
+            const state = new Ammo.btDefaultMotionState(place);
+            size.setValue(0, 0, 0);
+            const info = new Ammo.btRigidBodyConstructionInfo(0, state, shape, size);
+            const body = new Ammo.btRigidBody(info);
+            [info, place, size].forEach((o) => Ammo.destroy(o));
+            this.world.addRigidBody(body, group, 0xffff);
+            this.ground = { body, state, shape };
+        }
+
+        /** Boules invisibles pour les mains, qui ne poussent que les pièces données. */
+        addHands(count, radius, bodies) {
+            const group = this.reserveGroup(bodies);
             this.vector = new Ammo.btVector3(0, 0, 0);
             this.transform = new Ammo.btTransform();
             this.transform.setIdentity();
@@ -121,7 +147,7 @@ function defineClothPhysics(MMDPhysics) {
                 const shape = body.getCollisionShape(), state = body.getMotionState();
                 [body, state, shape, boneOffsetForm, boneOffsetFormInverse].forEach((o) => Ammo.destroy(o));
             }
-            for (const { body, state, shape } of this.hands) {
+            for (const { body, state, shape } of [...this.hands, this.ground ?? []].flat()) {
                 this.world.removeRigidBody(body);
                 [body, state, shape].forEach((o) => Ammo.destroy(o));
             }
@@ -186,6 +212,8 @@ class Cloth {
         });
         this.size = skinned.scale.x;
         this.hanging = this.findHanging();
+        const draped = this.physics.bodies.filter(({ params }) => params.draped && params.type !== 0);
+        if (draped.length) this.physics.addGround(0, draped);
         this.physics.addHands(hands.length, HAND_RADIUS / this.size,
             this.pieces.filter((piece) => !this.hanging.includes(piece)).map(({ body }) => body));
     }
