@@ -4,6 +4,7 @@
 // Les modèles VRM (vrm-character.js) partagent Rig et createAnimator.
 import * as THREE from 'three';
 import { ANIMATIONS } from './character-animations.js';
+import { POSES } from './character-poses.js';
 import { createCloth, inModelSpace } from './cloth-physics.js';
 import { drape } from './drape.js';
 import { Gaze } from './gaze.js';
@@ -14,11 +15,8 @@ const CLOTH_BLEND = 0.6;                 // s, entrée de la physique des tissus
 const SETTLE_TIME = 1.2;                 // s, pour que les tissus retombent après une animation
 const DOWN = new THREE.Vector3(0, -1, 0);
 const SLEEVE_DROP = 0.85;                // 0 : manches raides, 1 : tombent à la verticale
-const STANDING = { hip: 0, knee: 0, ankle: 0 };
-const DANGLE = {                         // un genou plus replié que l'autre, pointes vers le bas
-    左: { hip: 0.05, knee: 0.35, ankle: 0.5 },
-    右: { hip: -0.3, knee: 1, ankle: 0.6 }
-};
+// Unités MMD : épaisseur du corps sous la hanche et le genou, pied autour de la cheville
+const SEAT = 1, KNEE = 0.6, TOE = 1.5, HEEL = -0.4;
 const FINGERS = ['人指', '中指', '薬指', '小指'];
 const JOINTS = ['１', '２', '３'];
 // Expressions MMD, par ordre de préférence. smile : yeux plissés ; lips et brows :
@@ -34,14 +32,19 @@ const EYE_GAIN = 0.4;                    // les iris, très grands, sortiraient 
 const arm = () => ({
     upper: [Math.tan(degToRad(20)), -1, 0],
     fore: [Math.tan(degToRad(9)), -1, Math.tan(degToRad(14))],
-    palm: 0
+    palm: 0,
+    fingers: [0, 0, 0, 0],               // flexion ajoutée, de l'index à l'auriculaire
+    splay: 0                             // écart entre l'index et le majeur
 });
+// Positif : cuisse en arrière, jambe et pied vers l'extérieur, genou plié, pied pointé
+const leg = () => ({ swing: 0, spread: 0, turn: 0, knee: 0, ankle: 0 });
 export const restPose = () => ({
     height: 0, spin: 0, crouch: 0,
     lean: 0, tilt: 0, twist: 0,          // buste : avant, côté, torsion
     nod: 0, headTilt: 0, headTurn: 0,
     curl: degToRad(13),                  // doigts, par phalange
     left: arm(), right: arm(),
+    legs: { left: leg(), right: leg() },
     smile: 0, mouth: 0
 });
 
@@ -74,8 +77,8 @@ export class Rig {
             const upper = elbow.clone().sub(shoulder).normalize();
             this.arms[key] = { side, upper, fore: wrist.sub(elbow).normalize(), out: Math.sign(upper.x) };
         }
-        const hip = at('左足'), ankle = at('左足首');
-        this.legLength = hip && ankle ? hip.y - ankle.y : 0;
+        const hip = at('左足'), knee = at('左ひざ'), ankle = at('左足首');
+        this.leg = hip && knee && ankle && { thigh: hip.y - knee.y, shin: knee.y - ankle.y, foot: Math.max(0, ankle.y) };
         this.sleeves = [];
     }
 
@@ -126,6 +129,32 @@ export class Rig {
             // Rotation exprimée dans le repère du bras
             sleeve.bone.quaternion.copy(parent).invert().multiply(fall).multiply(parent);
         }
+    }
+
+    /** Pose de repos de ce personnage. */
+    rest() {
+        const pose = restPose();
+        if (this.dangling) {                 // un genou plus replié que l'autre, pointes vers le bas
+            Object.assign(pose.legs.left, { swing: 0.05, knee: 0.35, ankle: 0.5 });
+            Object.assign(pose.legs.right, { swing: -0.3, knee: 1, ankle: 0.6 });
+        }
+        return pose;
+    }
+
+    // De combien descendre pour que le point le plus bas, pied, genou ou bassin, touche le sol
+    findDrop({ legs, crouch }) {
+        if (!this.leg || this.dangling) return 0;
+        const { cos, sin } = Math;
+        const { thigh, shin, foot } = this.leg;
+        const reach = [legs.left, legs.right].flatMap(({ swing, spread, knee, ankle }) => {
+            const thighTurn = swing - crouch, shinTurn = thighTurn + knee + 2 * crouch;
+            const footTurn = shinTurn + ankle - crouch;
+            const kneeDepth = thigh * cos(thighTurn) * cos(spread);
+            const ankleDepth = kneeDepth + shin * cos(shinTurn) * cos(spread);
+            const sole = [TOE, HEEL].map((z) => foot * cos(footTurn) + z * this.unit * sin(footTurn));
+            return [kneeDepth + KNEE * this.unit, ankleDepth + Math.max(...sole)];
+        });
+        return thigh + shin + foot - Math.max(SEAT * this.unit, ...reach);
     }
 
     turn(name, x, y, z) {
@@ -190,30 +219,33 @@ export class Rig {
     apply(pose, { cloth = false } = {}) {
         for (const [key, data] of Object.entries(this.arms)) {
             this.poseArm(data, pose[key]);
-            for (const finger of FINGERS) {
-                for (const joint of JOINTS) this.turn(data.side + finger + joint, 0, 0, -data.out * pose.curl);
-            }
+            FINGERS.forEach((finger, i) => {
+                const bend = pose.curl + pose[key].fingers[i];
+                for (const joint of JOINTS) this.turn(data.side + finger + joint, 0, 0, -data.out * bend);
+                const apart = [-1, 1, 0, 0][i] * pose[key].splay;
+                this.turn(data.side + finger + JOINTS[0], 0, data.out * apart, -data.out * bend);
+            });
         }
         // Le buste a deux os principaux, qui se partagent le mouvement
         for (const bone of ['上半身', '上半身2']) this.turn(bone, pose.lean / 2, pose.twist / 2, pose.tilt / 2);
         this.turn('首', pose.nod / 3, pose.headTurn / 3, pose.headTilt / 3);
         this.turn('頭', pose.nod / 1.5, pose.headTurn / 1.5, pose.headTilt / 1.5);
 
-        // Genoux fléchis, pieds à plat. Les os « D » portent la peau des jambes.
-        for (const side of ['左', '右']) {
+        // Les os « D » portent la peau des jambes
+        for (const [key, side, out] of [['left', '左', 1], ['right', '右', -1]]) {
+            const { swing, spread, turn, knee, ankle } = pose.legs[key];
             for (const suffix of ['', 'D']) {
-                const { hip, knee, ankle } = this.dangling ? DANGLE[side] : STANDING;
-                this.turn(side + '足' + suffix, hip - pose.crouch, 0, 0);
+                this.bones.get(side + '足' + suffix)?.rotation
+                    .set(swing - pose.crouch, turn * out, spread * out, 'ZXY');
                 this.turn(side + 'ひざ' + suffix, knee + 2 * pose.crouch, 0, 0);
-                this.turn(side + '足首' + suffix, ankle - pose.crouch, 0, 0);
+                this.turn(side + '足首' + suffix, ankle - pose.crouch, 0, -spread * out);
             }
         }
         this.poseGaze(this.gaze);
         if (!cloth) this.hangSleeves();      // sinon la physique s'en charge
 
         const { object } = this;
-        const drop = this.legLength * (1 - Math.cos(pose.crouch));
-        object.position.y = (pose.height * this.unit - drop) * object.scale.y;
+        object.position.y = (pose.height * this.unit - this.findDrop(pose)) * object.scale.y;
         object.rotation.y = pose.spin;
     }
 }
@@ -373,7 +405,7 @@ export function createRestingMesh(skinned, { dangling = false, draped = [] } = {
     if (draped.length) drape(skinned, draped);
     const rig = new MmdRig(skinned);
     rig.dangling = dangling;
-    rig.apply(restPose());
+    rig.apply(rig.rest());
     const mesh = new THREE.Mesh(createBakedGeometry(skinned), skinned.material);
     bakePose(skinned, mesh.geometry);
     skinned.frustumCulled = false;
@@ -399,7 +431,8 @@ export function createRestingMesh(skinned, { dangling = false, draped = [] } = {
 }
 
 /**
- * Animateur : { playing, awake, wake(), sleep(), play(), update(delta, player), stop() }.
+ * Animateur : { playing, posture, moving, awake, wake(), sleep(), play(), hold(name),
+ * update(delta, player), stop() }.
  * Éveillé, le personnage respire, regarde le joueur et ses tissus bougent ; endormi, il est figé dans
  * sa dernière pose, d'où il repart au réveil suivant.
  * show() et freeze() : appelés quand il quitte l'état figé et quand il y revient.
@@ -413,6 +446,15 @@ export function createAnimator({ rig, createCloth, show, freeze }) {
     let running = false, cloth = null;
     let frozenCloth = null;                      // état des tissus au dernier endormissement
 
+    let posture = null;                          // nom de la pose fixe, ou null
+
+    // Ce à quoi il revient entre deux animations : sa pose fixe, ou le repos
+    const basePose = () => {
+        const pose = rig.rest();
+        if (!posture) return breathe(pose, idleTime, smoothstep(presence, 0, 1));
+        POSES[posture].pose(pose);
+        return pose;
+    };
     const stopCloth = () => {
         cloth?.dispose();
         cloth = null;
@@ -433,15 +475,19 @@ export function createAnimator({ rig, createCloth, show, freeze }) {
         withCloth(() => {
             rig.bindPose();
             cloth = createCloth();
-            rig.apply(breathe(restPose(), idleTime, smoothstep(presence, 0, 1)), { cloth: !!cloth });
+            rig.apply(shownPose ?? basePose(), { cloth: !!cloth });
             cloth?.reset(frozenCloth);
         });
-        if (!cloth) rig.apply(restPose());
+        if (!cloth) rig.apply(shownPose ?? basePose());
     };
 
     return {
         /** Nom de l'animation en cours, ou null. */
         get playing() { return current && last; },
+        /** Nom de la pose fixe, ou null au repos. */
+        get posture() { return posture; },
+        /** Vrai pendant une animation ou un changement de pose. */
+        get moving() { return running && (!!current || time < settledAt); },
         get awake() { return awake; },
         /** Réveille le personnage, avec la physique de ses tissus. */
         wake() {
@@ -467,6 +513,16 @@ export function createAnimator({ rig, createCloth, show, freeze }) {
             start();
             return true;
         },
+        /** Prend une pose fixe et la garde ; null pour revenir au repos. */
+        hold(name) {
+            if (name === posture && !current) return;
+            posture = name;
+            previousPose = shownPose ?? rig.rest();
+            current = null;
+            time = 0;
+            settledAt = BLEND_TIME + SETTLE_TIME;
+            start();
+        },
         /** player : position du joueur. Renvoie false une fois le personnage figé. */
         update(delta, player) {
             if (!running) return false;
@@ -480,9 +536,9 @@ export function createAnimator({ rig, createCloth, show, freeze }) {
             }
             presence = Math.min(1, presence + delta / CLOTH_BLEND);
             const alive = smoothstep(presence, 0, 1);
-            let pose = breathe(restPose(), idleTime, alive);
+            let pose = basePose();
             if (current) {
-                const target = restPose();
+                const target = rig.rest();
                 current.pose(time, target);
                 pose = blend(pose, target, smoothstep(Math.min(time, current.duration - time), 0, BLEND_TIME));
                 pose.spin = target.spin;     // un tour complet ne doit pas se défaire
@@ -501,7 +557,7 @@ export function createAnimator({ rig, createCloth, show, freeze }) {
         /** Fige le personnage tel qu'il est. */
         stop() {
             if (!running) return;
-            if (current) rig.apply(restPose(), { cloth: !!cloth });   // pas au milieu d'un geste
+            if (current) rig.apply(shownPose = basePose(), { cloth: !!cloth });   // pas au milieu d'un geste
             current = null;
             awake = running = false;
             freeze();

@@ -1,8 +1,9 @@
 // Menus des personnages, dans un panneau 3D commun au PC et à la VR : costumes
-// (un repère flotte au-dessus des personnages qui en ont plusieurs) et animations.
+// (un repère flotte au-dessus des personnages qui en ont plusieurs), animations et poses.
 // En VR, il sert aussi à choisir les personnages présents (sur PC : character-picker.js).
 import * as THREE from 'three';
 import { ANIMATIONS } from './character-animations.js';
+import { POSES } from './character-poses.js';
 
 const GOLD = '#ffd166';
 const PANEL_WIDTH = 512;                 // pixels du canvas, avec une colonne
@@ -10,6 +11,7 @@ const COLUMN_WIDTH = 300;                // avec plusieurs
 const ROSTER_COLUMNS = 4;
 const ROSTER_ROWS = 8;                   // par page
 const ROSTER_SIZE = 0.85;
+const POSES_SIZE = 0.6;
 const TITLE_HEIGHT = 92;
 const ROW_HEIGHT = 84;
 const PANEL_DISTANCE = 1.6;              // m, au plus
@@ -48,8 +50,9 @@ function markerMaterial() {
 /**
  * onChange() : un costume a changé.
  * onPlay(character, name) : une animation a été choisie.
+ * onPose(character, name) : une pose fixe a été choisie, ou le repos (null).
  */
-export function createCharacterMenu({ scene, camera, onChange, onPlay }) {
+export function createCharacterMenu({ scene, camera, onChange, onPlay, onPose }) {
     const characters = [];
     const markers = markerMaterial();
     const raycaster = new THREE.Raycaster();
@@ -84,7 +87,9 @@ export function createCharacterMenu({ scene, camera, onChange, onPlay }) {
             items: () => character.outfits.map(({ label }, i) => ({ label, selected: i === character.current })),
             async choose(i) {
                 if (i === character.current) return;
+                const posture = character.mesh.userData.animator?.posture;
                 await character.wear(i);
+                if (posture !== undefined) onPose(character, posture);
                 placeMarker(character);
                 onChange();
             }
@@ -101,6 +106,21 @@ export function createCharacterMenu({ scene, camera, onChange, onPlay }) {
             choose(i) {
                 if (names[i] !== playing()) onPlay(character, names[i]);
             }
+        };
+    }
+
+    function poseMenu(character) {
+        const names = [null, ...Object.keys(POSES)];
+        const { animator } = character.mesh.userData;
+        return {
+            character,
+            columns: 2,
+            size: POSES_SIZE,
+            title: () => character.name,
+            items: () => names.map((name) => ({
+                label: name ? POSES[name].label : 'Au repos', selected: name === animator.posture
+            })),
+            choose(i) { onPose(character, names[i]); }
         };
     }
 
@@ -288,6 +308,11 @@ export function createCharacterMenu({ scene, camera, onChange, onPlay }) {
         toggle(ray, ({ mesh }) => !!mesh.userData.animator, animationMenu);
     }
 
+    /** Touche O, bouton Y ou B. */
+    function poses(ray) {
+        toggle(ray, ({ mesh }) => !!mesh.userData.animator, poseMenu);
+    }
+
     /** Bouton X ou A : ouvre ou ferme la liste des personnages. */
     function toggleRoster(roster) {
         if (open && !open.content.character) close();
@@ -308,5 +333,5 @@ export function createCharacterMenu({ scene, camera, onChange, onPlay }) {
         if (!visible) close();
     }
 
-    return { add, remove, characterAt, select, costumes, animations, toggleRoster, close, update, setMarkersVisible };
+    return { add, remove, characterAt, select, costumes, animations, poses, toggleRoster, close, update, setMarkersVisible };
 }
