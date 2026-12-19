@@ -10,6 +10,7 @@ import { drape } from './drape.js';
 import { Gaze } from './gaze.js';
 
 const { degToRad, smoothstep } = THREE.MathUtils;
+const MAX_TWIST = degToRad(120);         // torsion de l'avant-bras
 const BLEND_TIME = 0.4;                  // s, entrée et sortie d'une animation
 const CLOTH_BLEND = 0.6;                 // s, entrée de la physique des tissus au premier réveil
 const SETTLE_TIME = 1.2;                 // s, pour que les tissus retombent après une animation
@@ -75,7 +76,13 @@ export class Rig {
             const shoulder = at(side + '腕'), elbow = at(side + 'ひじ'), wrist = at(side + '手首');
             if (!shoulder || !elbow || !wrist) continue;
             const upper = elbow.clone().sub(shoulder).normalize();
-            this.arms[key] = { side, upper, fore: wrist.sub(elbow).normalize(), out: Math.sign(upper.x) };
+            const fore = wrist.clone().sub(elbow).normalize();
+            // Direction de la paume, tournée vers le bas quand les bras sont écartés
+            const index = at(side + '人指１'), little = at(side + '小指１');
+            const palm = index && little
+                ? index.sub(wrist).cross(little.sub(wrist)).projectOnPlane(fore).normalize() : DOWN.clone();
+            if (palm.y > 0) palm.negate();
+            this.arms[key] = { side, upper, fore, palm, out: Math.sign(upper.x) };
         }
         const hip = at('左足'), knee = at('左ひざ'), ankle = at('左足首');
         this.leg = hip && knee && ankle && { thigh: hip.y - knee.y, shin: knee.y - ankle.y, foot: Math.max(0, ankle.y) };
@@ -161,13 +168,37 @@ export class Rig {
         this.bones.get(name)?.rotation.set(x, y, z);
     }
 
-    poseArm({ side, upper, fore, out }, pose) {
+    // Rotations du bras et de l'avant-bras, par rapport au modèle
+    armTurns({ upper, fore, out }, pose) {
         const direction = ([o, u, f]) => new THREE.Vector3(o * out, u, f).normalize();
         const upperTurn = new THREE.Quaternion().setFromUnitVectors(upper, direction(pose.upper));
-        this.bones.get(side + '腕').quaternion.copy(upperTurn);
-
         const bend = new THREE.Quaternion().setFromUnitVectors(
             fore.clone().applyQuaternion(upperTurn), direction(pose.fore));
+        return { upperTurn, bend };
+    }
+
+    /** Remplace facing, direction voulue de la paume, par la torsion d'avant-bras palm. */
+    aimPalms(pose) {
+        for (const [key, data] of Object.entries(this.arms)) {
+            const { facing } = pose[key];
+            if (!facing) continue;
+            delete pose[key].facing;
+            const { upperTurn, bend } = this.armTurns(data, pose[key]);
+            const total = bend.multiply(upperTurn);
+            const axis = data.fore.clone().applyQuaternion(total);
+            const palm = data.palm.clone().applyQuaternion(total);
+            const wanted = new THREE.Vector3(facing[0] * data.out, facing[1], facing[2]).projectOnPlane(axis).normalize();
+            const angle = Math.atan2(palm.clone().cross(wanted).dot(axis), palm.dot(wanted));
+            pose[key].palm = THREE.MathUtils.clamp(angle * data.out, -MAX_TWIST, MAX_TWIST);
+        }
+        return pose;
+    }
+
+    poseArm(data, pose) {
+        const { side, fore, out } = data;
+        const { upperTurn, bend } = this.armTurns(data, pose);
+        this.bones.get(side + '腕').quaternion.copy(upperTurn);
+
         // Rotation exprimée dans le repère du bras déjà tourné
         this.bones.get(side + 'ひじ').quaternion.copy(upperTurn).invert().multiply(bend).multiply(upperTurn);
 
@@ -453,7 +484,7 @@ export function createAnimator({ rig, createCloth, show, freeze }) {
         const pose = rig.rest();
         if (!posture) return breathe(pose, idleTime, smoothstep(presence, 0, 1));
         POSES[posture].pose(pose);
-        return pose;
+        return rig.aimPalms(pose);
     };
     const stopCloth = () => {
         cloth?.dispose();
@@ -540,6 +571,7 @@ export function createAnimator({ rig, createCloth, show, freeze }) {
             if (current) {
                 const target = rig.rest();
                 current.pose(time, target);
+                rig.aimPalms(target);
                 pose = blend(pose, target, smoothstep(Math.min(time, current.duration - time), 0, BLEND_TIME));
                 pose.spin = target.spin;     // un tour complet ne doit pas se défaire
             }

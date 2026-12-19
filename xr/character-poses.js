@@ -1,5 +1,6 @@
 // Poses fixes. pose(p) modifie une pose de repos p (voir restPose dans
-// character-rig.js). Bras : [vers l'extérieur, vers le haut, vers l'avant].
+// character-rig.js). Bras : [vers l'extérieur, vers le haut, vers l'avant],
+// comme facing, direction vers laquelle tourner la paume.
 // Jambes : swing (cuisse, négatif = vers l'avant), spread et turn (vers l'extérieur),
 // knee (genou plié), ankle (positif = pointe du pied vers le bas).
 const FIST = [1.25, 1.35, 1.35, 1.35];
@@ -52,7 +53,7 @@ export const POSES = {
         pose(p) {
             p.right.upper = [0.05, -1, 0.45];
             p.right.fore = [-0.35, 1, 0.35];
-            p.right.palm = -0.8;
+            p.right.facing = [0, 0, -1];
             p.right.fingers = [0.3, 0.9, 1, 1];
             p.left.upper = [0.15, -1, 0.3];
             p.left.fore = [-1, 0.05, 0.6];
@@ -66,7 +67,7 @@ export const POSES = {
         pose(p) {
             p.right.upper = [0.7, -0.75, 0.45];
             p.right.fore = [-0.05, 1, 0.3];
-            p.right.palm = Math.PI / 2;
+            p.right.facing = [0, 0, 1];
             p.right.fingers = [-0.2, -0.2, 1.3, 1.3];
             p.right.splay = 0.22;
             handOnHip(p.left);
@@ -120,7 +121,7 @@ export const POSES = {
             bothArms(p, (arm) => {
                 arm.upper = [1, -0.35, 0.45];
                 arm.fore = [0.8, 0.1, 0.8];
-                arm.palm = Math.PI / 2;
+                arm.facing = [0, 0.6, 1];
             });
             p.curl = 0.08;
             p.lean = -0.04;
@@ -131,7 +132,8 @@ export const POSES = {
         pose(p) {
             bothArms(p, (arm) => {
                 arm.upper = [0.35, -1, 0.3];
-                arm.fore = [-0.75, 0.75, 0.6];
+                arm.fore = [-0.6, 0.8, 0.5];
+                arm.facing = [-1, 0, 0];
             });
             p.curl = 0.03;
             p.nod = 0.2;
@@ -142,6 +144,7 @@ export const POSES = {
         pose(p) {
             p.right.upper = [1, 0.05, 0.25];
             p.right.fore = [-0.85, 0.75, 0.2];
+            p.right.facing = [0, -1, 0.3];
             p.left.upper = [0.12, -1, 0];
             p.left.fore = [0.05, -1, 0.05];
             p.curl = 0.02;
@@ -197,6 +200,212 @@ export const POSES = {
                 arm.upper = [0.2, -1, 0.15];
                 arm.fore = [-0.35, -0.75, 0.8];
             });
+        }
+    },
+    heart: {
+        label: 'Main sur le cœur',
+        pose(p) {
+            p.right.upper = [0.3, -1, 0.3];
+            p.right.fore = [-1, 0.5, 0.45];
+            p.right.facing = [0, 0, -1];
+            p.nod = 0.1;
+            p.headTilt = 0.08;
+        }
+    },
+    hush: {
+        label: 'Chut !',
+        pose(p) {
+            p.right.upper = [0.35, -0.7, 0.85];
+            p.right.fore = [-0.6, 1, -0.1];
+            p.right.facing = [-1, 0, 0.2];
+            p.right.fingers = [-0.2, 1.35, 1.35, 1.35];
+            handOnHip(p.left);
+            p.lean = 0.08;
+            p.headTilt = 0.1;
+        }
+    },
+    hello: {
+        label: 'Coucou',
+        pose(p) {
+            p.right.upper = [0.9, -0.35, 0.3];
+            p.right.fore = [0.2, 1, 0.15];
+            p.right.facing = [0, 0, 1];
+            p.curl = 0.04;
+            p.headTilt = 0.14;
+            p.tilt = 0.04;
+            p.smile = 1;
+        }
+    },
+    shrug: {
+        label: 'Aucune idée',
+        pose(p) {
+            bothArms(p, (arm) => {
+                arm.upper = [0.35, -1, 0.1];
+                arm.fore = [0.85, 0.35, 0.6];
+                arm.facing = [0, 1, 0];
+            });
+            p.curl = 0.1;
+            p.headTilt = 0.18;
+        }
+    },
+    relaxed: {
+        label: 'Mains derrière la tête',
+        pose(p) {
+            bothArms(p, (arm) => {
+                arm.upper = [1, 0.5, 0];
+                arm.fore = [-1, 0.35, -0.5];
+                arm.facing = [0, 0, 1];
+            });
+            p.lean = -0.06;
+            p.legs.left.spread = 0.1;
+            p.legs.left.turn = 0.25;
+        }
+    },
+    thumb: {
+        label: 'Pouce levé',
+        pose(p) {
+            p.right.upper = [0.3, -0.8, 0.6];
+            p.right.fore = [0, 0.35, 1];
+            p.right.facing = [-1, 0, 0];
+            p.right.fingers = FIST;
+            handOnHip(p.left);
+            p.headTilt = 0.1;
+            p.smile = 1;
+        }
+    },
+    stop: {
+        label: 'Stop',
+        pose(p) {
+            p.right.upper = [0.3, -0.25, 1];
+            p.right.fore = [0, 0.6, 1];
+            p.right.facing = [0, -0.6, 1];
+            p.curl = 0.02;
+            p.legs.left.swing = 0.15;
+            p.legs.right.swing = -0.15;
+        }
+    },
+    present: {
+        label: 'Présentation',
+        pose(p) {
+            p.left.upper = [0.8, -0.8, 0.3];
+            p.left.fore = [1, 0.15, 0.5];
+            p.left.facing = [0, 1, 0.3];
+            p.right.upper = [0.3, -1, 0.2];
+            p.right.fore = [-1, 0.1, 0.5];
+            p.right.facing = [0, 0, -1];
+            p.curl = 0.06;
+            p.twist = 0.12;
+            p.headTilt = -0.08;
+        }
+    },
+    bowing: {
+        label: 'Salutation',
+        pose(p) {
+            p.right.upper = [0.3, -1, 0.35];
+            p.right.fore = [-1, 0.3, 0.6];
+            p.right.facing = [0, 0, -1];
+            p.left.upper = [0.8, -0.7, -0.2];
+            p.left.fore = [0.9, -0.3, -0.1];
+            p.left.facing = [0, 0, 1];
+            p.curl = 0.06;
+            p.lean = 0.45;
+            p.nod = 0.15;
+            p.legs.right.swing = 0.12;
+        }
+    },
+    doubleVictory: {
+        label: 'Double V',
+        pose(p) {
+            bothArms(p, (arm) => {
+                arm.upper = [0.75, -0.75, 0.4];
+                arm.fore = [0.1, 1, 0.3];
+                arm.facing = [0, 0, 1];
+                arm.fingers = [-0.2, -0.2, 1.3, 1.3];
+                arm.splay = 0.22;
+            });
+            p.headTilt = 0.12;
+            p.smile = 1;
+        }
+    },
+    cheer: {
+        label: 'Hourra',
+        pose(p) {
+            bothArms(p, (arm) => {
+                arm.upper = [0.65, 1, 0.15];
+                arm.fore = [0.3, 1, 0.1];
+                arm.facing = [0, 0, 1];
+            });
+            bothLegs(p, (leg) => { leg.spread = 0.14; });
+            p.curl = 0.03;
+            p.nod = -0.12;
+            p.smile = 1;
+            p.mouth = 0.5;
+        }
+    },
+    clasped: {
+        label: 'Mains croisées devant',
+        pose(p) {
+            bothArms(p, (arm) => {
+                arm.upper = [0.35, -1, 0.35];
+                arm.fore = [-0.65, -0.45, 0.75];
+                arm.facing = [0, 0, -1];
+            });
+            p.nod = 0.08;
+        }
+    },
+    lookout: {
+        label: 'Regard au loin',
+        pose(p) {
+            p.right.upper = [0.9, 0.3, 0.5];
+            p.right.fore = [-0.9, 0.75, 0.25];
+            p.right.facing = [0, -1, 0.1];
+            p.curl = 0.03;
+            handOnHip(p.left);
+            p.lean = 0.08;
+            p.legs.left.swing = 0.12;
+            p.legs.right.swing = -0.15;
+        }
+    },
+    archer: {
+        label: "Tir à l'arc",
+        pose(p) {
+            p.left.upper = [1, 0.02, 0.15];
+            p.left.fore = [1, 0.02, 0.1];
+            p.left.facing = [0, 0, 1];
+            p.left.fingers = FIST;
+            p.right.upper = [1, 0.05, 0.2];
+            p.right.fore = [-1, 0.1, 0.25];
+            p.right.facing = [0, 0, -1];
+            p.right.fingers = [1, 1, 1, 1.3];
+            bothLegs(p, (leg) => { leg.spread = 0.18; leg.turn = 0.25; });
+            p.headTurn = 0.7;
+        }
+    },
+    walking: {
+        label: 'En marche',
+        pose(p) {
+            p.legs.left = { swing: -0.4, spread: 0, turn: 0, knee: 0.15, ankle: -0.05 };
+            p.legs.right = { swing: 0.3, spread: 0, turn: 0, knee: 0.25, ankle: 0.15 };
+            p.right.upper = [0.2, -1, 0.35];
+            p.right.fore = [0, -1, 0.7];
+            p.left.upper = [0.25, -1, -0.4];
+            p.left.fore = [0.1, -1, -0.15];
+            p.twist = 0.08;
+            p.lean = 0.04;
+        }
+    },
+    hug: {
+        label: 'Câlin',
+        pose(p) {
+            bothArms(p, (arm) => {
+                arm.upper = [0.55, -0.35, 1];
+                arm.fore = [-0.05, 0.1, 1];
+                arm.facing = [-1, 0.2, 0];
+            });
+            p.curl = 0.1;
+            p.lean = 0.1;
+            p.headTilt = 0.12;
+            p.smile = 1;
         }
     }
 };

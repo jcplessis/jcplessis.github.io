@@ -1,6 +1,7 @@
 // Animations programmées. pose(t, p) modifie une pose de repos p (voir restPose
 // dans character-rig.js) à l'instant t, en secondes. L'entrée et la sortie sont
-// adoucies automatiquement. Bras : [vers l'extérieur, vers le haut, vers l'avant].
+// adoucies automatiquement. Bras : [vers l'extérieur, vers le haut, vers l'avant],
+// comme facing, direction vers laquelle tourner la paume.
 const { PI, sin, cos, min, max } = Math;
 const clamp01 = (x) => min(1, max(0, x));
 const ease = (x) => { const c = clamp01(x); return c * c * (3 - 2 * c); };
@@ -13,7 +14,7 @@ export const ANIMATIONS = {
             const swing = sin(t * 2 * PI * 1.7);
             p.right.upper = [1, 0.15, 0.25];
             p.right.fore = [0.15 + 0.4 * swing, 1, 0.15];
-            p.right.palm = PI / 2;
+            p.right.facing = [0, 0, 1];
             p.curl = 0.03;
             p.headTilt = 0.12;
             p.tilt = 0.04 * swing;

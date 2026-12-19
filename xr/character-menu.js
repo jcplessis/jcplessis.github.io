@@ -11,7 +11,7 @@ const COLUMN_WIDTH = 300;                // avec plusieurs
 const ROSTER_COLUMNS = 4;
 const ROSTER_ROWS = 8;                   // par page
 const ROSTER_SIZE = 0.85;
-const POSES_SIZE = 0.6;
+const POSES_SIZE = 0.75;
 const TITLE_HEIGHT = 92;
 const ROW_HEIGHT = 84;
 const PANEL_DISTANCE = 1.6;              // m, au plus
@@ -114,7 +114,7 @@ export function createCharacterMenu({ scene, camera, onChange, onPlay, onPose })
         const { animator } = character.mesh.userData;
         return {
             character,
-            columns: 2,
+            columns: 3,
             size: POSES_SIZE,
             title: () => character.name,
             items: () => names.map((name) => ({
@@ -217,7 +217,7 @@ export function createCharacterMenu({ scene, camera, onChange, onPlay, onPose })
         if (character) {
             // Entre le joueur et le personnage, décalé à droite pour ne pas le cacher
             const right = new THREE.Vector3().crossVectors(toward, new THREE.Vector3(0, 1, 0));
-            mesh.position.addScaledVector(right, distance * 0.42);
+            mesh.position.addScaledVector(right, distance * Math.max(0.42, size / 2 + 0.12));
         }
         mesh.lookAt(eye);
         mesh.scale.setScalar(distance * size);
