@@ -61,7 +61,7 @@ export class Rig {
         this.bones = bones;
         this.unit = unit;
         this.gaze = new Gaze();
-        this.floating = false;           // jambes pendantes, pour qui ne touche pas le sol
+        this.dangling = false;           // jambes pendantes, pour qui ne touche pas le sol
         const at = (name) => {
             const bone = this.bones.get(name);
             return bone && new THREE.Vector3().setFromMatrixPosition(bone.matrixWorld);
@@ -201,7 +201,7 @@ export class Rig {
         // Genoux fléchis, pieds à plat. Les os « D » portent la peau des jambes.
         for (const side of ['左', '右']) {
             for (const suffix of ['', 'D']) {
-                const { hip, knee, ankle } = this.floating ? DANGLE[side] : STANDING;
+                const { hip, knee, ankle } = this.dangling ? DANGLE[side] : STANDING;
                 this.turn(side + '足' + suffix, hip - pose.crouch, 0, 0);
                 this.turn(side + 'ひざ' + suffix, knee + 2 * pose.crouch, 0, 0);
                 this.turn(side + '足首' + suffix, ankle - pose.crouch, 0, 0);
@@ -364,12 +364,12 @@ function breathe(pose, time, weight) {
 
 /**
  * Transforme un SkinnedMesh MMD en Mesh statique au repos, avec userData.animator.
- * floating : il flotte, les jambes pendantes.
+ * dangling : ses jambes pendent, car il flotte.
  */
-export function createRestingMesh(skinned, { floating = false } = {}) {
+export function createRestingMesh(skinned, { dangling = false } = {}) {
     keepUsefulMorphs(skinned);
     const rig = new MmdRig(skinned);
-    rig.floating = floating;
+    rig.dangling = dangling;
     rig.apply(restPose());
     const mesh = new THREE.Mesh(createBakedGeometry(skinned), skinned.material);
     bakePose(skinned, mesh.geometry);

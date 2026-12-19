@@ -7,7 +7,8 @@
 //    { "name": "Diluc", "outfits": [{ "label": "Tenue d'origine", "file": "a.pmx" },
 //                                   { "label": "Costume", "file": "b.pmx", "scale": 0.08 }] }]
 // Sans position, le modèle prend place dans les cercles autour du centre.
-// rotation est en degrés. hover : hauteur (m) à laquelle il flotte, comme Paimon.
+// rotation est en degrés. Chaque tenue peut aussi avoir hover, hauteur (m) à laquelle le
+// personnage flotte, et dangle, pour laisser pendre ses jambes (Paimon).
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { createRestingMesh } from './character-rig.js';
@@ -102,12 +103,12 @@ function circlePlace(index) {
 }
 
 // Un personnage : un groupe fixe dans la scène, dont on peut changer la tenue
-async function createCharacter({ name = '', outfits, position, rotation, hover = 0 }, prepare) {
+async function createCharacter({ name = '', outfits, position, rotation }, prepare) {
     const meshes = [];
     let disposed = false;
     const load = async (i) => {
         if (meshes[i]) return meshes[i];
-        const { object, defaultScale } = await loadModel(outfits[i].file, { floating: hover > 0 });
+        const { object, defaultScale } = await loadModel(outfits[i].file, { dangling: outfits[i].dangle });
         if (disposed) {
             disposeObject(object);
             throw new Error('personnage retiré pendant le chargement');
@@ -118,14 +119,14 @@ async function createCharacter({ name = '', outfits, position, rotation, hover =
     };
     const group = new THREE.Group();
     group.position.fromArray(position);
-    group.position.y += hover;
     group.rotation.y = THREE.MathUtils.degToRad(rotation);
 
     const character = {
         name, outfits, group, current: 0, mesh: await load(0),
         /** Fait monter et descendre lentement celui qui flotte. */
         bob(time) {
-            if (hover) group.position.y = position[1] + hover + BOB_HEIGHT * Math.sin(time * BOB_SPEED);
+            const { hover } = outfits[character.current];
+            group.position.y = position[1] + (hover ? hover + BOB_HEIGHT * Math.sin(time * BOB_SPEED) : 0);
         },
         async wear(i) {
             const mesh = await load(i);
@@ -134,6 +135,7 @@ async function createCharacter({ name = '', outfits, position, rotation, hover =
             group.add(mesh);
             character.mesh = mesh;
             character.current = i;
+            character.bob(0);
         },
         /** Libère la mémoire de toutes ses tenues. */
         dispose() {
@@ -142,6 +144,7 @@ async function createCharacter({ name = '', outfits, position, rotation, hover =
         }
     };
     group.add(character.mesh);
+    character.bob(0);
     return character;
 }
 
@@ -149,9 +152,9 @@ async function localEntries() {
     if (!DEV_HOST.test(location.hostname)) return [];
     const response = await fetch(FOLDER + 'models.json', { cache: 'no-store' });
     if (!response.ok) return [];
-    return (await response.json()).map(({ file, scale, outfits, ...model }) => ({
+    return (await response.json()).map(({ file, scale, hover, dangle, outfits, ...model }) => ({
         ...model,
-        outfits: (outfits ?? [{ label: '', file, scale }]).map((outfit) => ({ ...outfit, file: FOLDER + outfit.file }))
+        outfits: (outfits ?? [{ label: '', file, scale, hover, dangle }]).map((outfit) => ({ ...outfit, file: FOLDER + outfit.file }))
     }));
 }
 
